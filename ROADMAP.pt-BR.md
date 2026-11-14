@@ -228,8 +228,14 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - [x] O cache de tradução de shaders guardado entre execuções (o `run.sh`
   definia uma variável que nada lia; agora `PS3RECOMP_MSL_CACHE=cache/msl`):
   pior quadro dos primeiros minutos 481 -> 261 ms.
-- [ ] A compilação de pipelines em segundo plano dos outros ports, para um
-  shader visto pela primeira vez não engasgar nem uma vez.
+- [x] O custo dos shaders medido (14/11/2026, `PS3_SHADER_TIMING=1`): da
+  abertura até a vila são 428 pipelines sobre 54 funções. Com o cache de
+  tradução quente, 58 ms no total e 5 ms o pior. Com ele vazio (a primeira
+  execução), 595 ms no total, 45 ms o pior, 10 acima de 16 ms e 4 acima de
+  33 ms, quase todos nas telas de carregamento. A compilação em segundo
+  plano dos outros ports troca esse engasgo por objetos que aparecem
+  atrasados; para quatro quadros lentos uma única vez, não vale. Fica como
+  está; se uma fase mais adiante mostrar engasgo de shader, medir de novo.
 
 ### Estabilidade
 

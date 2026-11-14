@@ -216,8 +216,14 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 - [x] The shader translation cache kept across runs (`run.sh` set a
   variable nothing read; now `PS3RECOMP_MSL_CACHE=cache/msl`): the worst
   frame of the first minutes 481 -> 261 ms.
-- [ ] Background pipeline builds from the other ports, so a first-seen
-  shader does not hitch even once.
+- [x] The shaders' cost measured (2026-11-14, `PS3_SHADER_TIMING=1`): from
+  boot to the village there are 428 pipelines over 54 functions. With the
+  translation cache warm, 58 ms in all and 5 ms the worst. With it empty
+  (a first run), 595 ms in all, 45 ms the worst, 10 over 16 ms and 4 over
+  33 ms, almost all on loading screens. The other ports' background
+  compilation trades that hitch for objects that appear late; for four
+  slow frames once, it is not worth it. Left as it is; if a later level
+  shows a shader hitch, measure again.
 
 ### Stability
 

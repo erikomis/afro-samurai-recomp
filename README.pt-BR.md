@@ -391,6 +391,7 @@ dividir os saves com o `tools/run.sh`. Detalhes em
 | `PS3_RES_SCALE=1.5\|2\|3\|4` | resolução interna: os alvos de render em 1080p, 1440p, 4K ou 5K em vez de 1280×720 (experimental; 1,5 mediu -3% de taxa de quadros) |
 | `PS3_DOWNSCALE=0` | supersampling desligado: por padrão uma imagem maior que a janela é reduzida para ela com um filtro Lanczos; `0` faz a amostragem bilinear de antes |
 | `PS3RECOMP_ENG_VCACHE=0`, `PS3RECOMP_ENG_VCACHE_MB=<n>`, `PS3RECOMP_ENG_VCACHE_STATS=1`, `PS3RECOMP_ENG_VCACHE_VERIFY=1` | o cache de vértices do motor de desenho: desligado, o limite de memória (256 MB), contagem de acertos a cada 300 quadros, e um modo de teste que compara cada acerto com o resultado sem cache |
+| `PS3_SHADER_TIMING=1` | registra quanto cada pipeline novo custou à thread do RSX: as duas funções e o estado do pipeline, em ms |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | ampliação MetalFX até a janela, sem vsync, o modo, a tela e o tamanho da janela (Cmd+F alterna) |
 | `PS3_AA`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_VIBRANCE`, `PS3_CONTRAST`, `PS3_VIGNETTE`, `PS3_GRAIN`, `PS3_LUT` | o passe final: FXAA/SMAA, nitidez, filtragem anisotrópica, filtros de cor, um LUT no layout do ReShade |
 | `PS3_AUDIO_VOLUME=0..100`, `PS3_AUDIO_MUTE=1`, `PS3_AUDIO_DEVICE=<nome>` | volume geral, mudo, o dispositivo de saída |
