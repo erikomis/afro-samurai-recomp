@@ -205,7 +205,8 @@ Problemas conhecidos, sendo resolvidos:
   só calcula o hash da textura inteira a cada 8 quadros, o que é suspeito
   (não confirmado) para texturas que chegam por streaming;
   `PS3RECOMP_ENG_TEXHASH_FULL=1` testa isso.
-- **Só o começo da primeira fase foi jogado**; o resto do jogo não foi
+- **Só o começo da primeira fase foi jogado** (a ponte e a vila, 25
+  minutos seguidos sem parar nem vazar memória); o resto do jogo não foi
   testado.
 - **O ritmo dos quadros** ainda não é uniforme: 2% dos quadros no jogo
   ainda passam de 50 ms (a drenagem da FIFO e os jobs de skinning são os

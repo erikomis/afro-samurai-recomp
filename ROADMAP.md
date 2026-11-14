@@ -139,13 +139,18 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 
 - [ ] The legal and studio screens, the title screen and the menus checked
   against the PS3 (every option, Treasures).
-- [ ] Input: a controller through the toolkit's SDL pad, then keyboard and
-  mouse.
+- [x] Input: a controller through the toolkit's SDL pad (with hot-plug,
+  rumble and the DualSense's extras), keyboard and mouse with remapping
+  (`port/input.toml`). The keyboard and the mouse have not been used by
+  hand yet.
 - [ ] Menu sound and music (FMOD on SPURS), in sync with the movies.
 
 ### Into the first fight
 
-- [ ] New Game → the opening cutscene → the first level, controllable.
+- [x] New Game → the opening cutscene → the first level, controllable:
+  Afro crosses the bridge, enters the village, fights and climbs
+  (2026-11-14, a headless test with the stick held forward and the attack
+  buttons).
 - [ ] The cel-shaded look and the outlines checked against the PS3: shaders,
   blending, depth/stencil, render targets.
 - [ ] Streaming from `ps3.psarc` with EDGE ZLIB on the SPUs, without stalls.
@@ -156,7 +161,10 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 
 - [ ] The whole story played through, level by level: bosses, QTEs, deaths,
   checkpoints, the ending.
-- [ ] Saves across sessions (checkpoint, quit, Continue).
+- [ ] Saves across sessions (checkpoint, quit, Continue). Checked
+  (2026-11-14): with a save on disk the menu opens on Continue, and it
+  loads the checkpoint into the game. Still to see: the game writing a new
+  checkpoint further on, and loading that.
 
 ### Graphics
 
@@ -197,9 +205,13 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 ### Stability
 
 - [ ] Long sessions without a hang or a leak (the game churns thousands of
-  mempools; watch that the tracked mapper does not run out of room). Ten
-  minutes headless: memory steady at ~600 MB from the fourth minute on;
-  an hour of real play is the next check.
+  mempools; watch that the tracked mapper does not run out of room).
+  Twenty-five minutes headless in the village, walking and attacking
+  (2026-11-14): no hang, no error in the log, memory between 1.4 and
+  1.5 GB and GPU memory between 716 and 733 MB from start to end. The GPU
+  memory leak the inFAMOUS 2 port had does not show here (measured
+  headless and in a window). An hour of real play across several levels is
+  the next check.
 - [x] A clean shutdown: closing the window, Ctrl+C and SIGTERM quit like
   Cmd+Q and Quit Game (REQUEST_EXITGAME, exit 0 after
   `PS3_QUIT_GRACE_MS`, never during a save); before, a closed window left
@@ -227,10 +239,12 @@ a port bug and a bug of the original game are different things.
 
 ### Graphics and resolution
 
-- [ ] Internal resolution: 1080p and 1440p first, 4K only if performance
-  allows.
-- [ ] SMAA / FXAA, anisotropic filtering and sharpening, without spoiling
-  the cel shading and the outlines.
+- [x] Internal resolution: 1080p, 1440p, 4K and 5K (`PS3_RES_SCALE`), with
+  supersampling above the window's size. Experimental: not yet played
+  through a whole session.
+- [x] SMAA / FXAA, anisotropic filtering and sharpening as options
+  (`PS3_AA`, `PS3_ANISO`, `PS3_SHARPEN`). Still to look at: whether they
+  spoil the cel shading and the outlines.
 - [ ] Ultrawide, if the camera and the HUD allow it.
 
 ### Frame rate
@@ -241,8 +255,9 @@ a port bug and a bug of the original game are different things.
 ### Camera and controls
 
 - [ ] A better camera: distance, collision, no losing Afro behind geometry.
-- [ ] Independent X/Y inversion and sensitivity; deadzones and remapping
-  for DualSense, DualShock 4 and Xbox.
+- [x] Independent X/Y inversion and sensitivity (mouse camera and gyro)
+  and remapping for DualSense, DualShock 4 and Xbox. An adjustable dead
+  zone only for the mouse; the sticks' is the game's own.
 - [ ] Jump and movement response (input buffering, tolerances).
 
 ### Game design (optional)

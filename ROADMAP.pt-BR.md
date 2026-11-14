@@ -150,12 +150,16 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 
 - [ ] As telas legais e dos estúdios, a tela de título e os menus conferidos
   com o PS3 (todas as opções, Treasures).
-- [ ] Entrada: um controle pelo pad SDL do toolkit, depois teclado e mouse.
+- [x] Entrada: um controle pelo pad SDL do toolkit (com reconexão, vibração
+  e os recursos do DualSense), teclado e mouse com remapeamento
+  (`port/input.toml`). O teclado e o mouse ainda não foram usados à mão.
 - [ ] Som e música dos menus (FMOD no SPURS), em sincronia com os vídeos.
 
 ### Até a primeira luta
 
-- [ ] New Game → a cutscene de abertura → a primeira fase, controlável.
+- [x] New Game → a cutscene de abertura → a primeira fase, controlável: o
+  Afro atravessa a ponte, entra na vila, luta e escala (14/11/2026, teste
+  headless com o analógico para frente e os botões de ataque).
 - [ ] O visual cel-shaded e os contornos conferidos com o PS3: shaders,
   blending, depth/stencil, render targets.
 - [ ] Streaming do `ps3.psarc` com o EDGE ZLIB nos SPUs, sem engasgos.
@@ -166,7 +170,10 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 
 - [ ] A história inteira jogada, fase por fase: chefes, QTEs, mortes,
   checkpoints, o final.
-- [ ] Saves entre sessões (checkpoint, sair, Continuar).
+- [ ] Saves entre sessões (checkpoint, sair, Continuar). Conferido
+  (14/11/2026): com um save no disco o menu abre com Continue, e ele
+  carrega o checkpoint e entra no jogo. Falta ver o jogo gravar um
+  checkpoint novo mais adiante e carregá-lo.
 
 ### Gráficos
 
@@ -211,8 +218,12 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 
 - [ ] Sessões longas sem travar e sem vazamento (o jogo cria e destrói
   milhares de mempools; vigiar se o mapeador com controle não fica sem
-  espaço). Dez minutos headless: memória estável em ~600 MB do quarto
-  minuto em diante; uma hora de jogo de verdade é a próxima conferência.
+  espaço). Vinte e cinco minutos headless na vila, andando e atacando
+  (14/11/2026): nenhuma parada, nenhum erro no log, memória entre 1,4 e
+  1,5 GB e memória de GPU entre 716 e 733 MB do começo ao fim. O vazamento
+  de memória de GPU que o port do inFAMOUS 2 teve não aparece aqui (medido
+  em headless e em janela). Uma hora de jogo de verdade, passando por
+  várias fases, é a próxima conferência.
 - [x] Um encerramento limpo: fechar a janela, Ctrl+C e SIGTERM saem como o
   Cmd+Q e o Quit Game (REQUEST_EXITGAME, exit 0 após `PS3_QUIT_GRACE_MS`,
   nunca durante um save); antes, uma janela fechada deixava o jogo
@@ -241,10 +252,12 @@ bug do port e bug do jogo original são coisas diferentes.
 
 ### Gráficos e resolução
 
-- [ ] Resolução interna: 1080p e 1440p primeiro, 4K só se o desempenho
-  permitir.
-- [ ] SMAA / FXAA, filtragem anisotrópica e nitidez, sem estragar o cel
-  shading e os contornos.
+- [x] Resolução interna: 1080p, 1440p, 4K e 5K (`PS3_RES_SCALE`), com
+  supersampling quando passa do tamanho da janela. Experimental: ainda não
+  jogada por uma sessão inteira.
+- [x] SMAA / FXAA, filtragem anisotrópica e nitidez como opções (`PS3_AA`,
+  `PS3_ANISO`, `PS3_SHARPEN`). Falta olhar se estragam o cel shading e os
+  contornos.
 - [ ] Ultrawide, se a câmera e o HUD permitirem.
 
 ### Taxa de quadros
@@ -257,8 +270,9 @@ bug do port e bug do jogo original são coisas diferentes.
 
 - [ ] Uma câmera melhor: distância, colisão, sem perder o Afro atrás da
   geometria.
-- [ ] Inversão X/Y independente e sensibilidade; deadzones e remapeamento
-  para DualSense, DualShock 4 e Xbox.
+- [x] Inversão X/Y independente e sensibilidade (câmera no mouse e
+  giroscópio) e remapeamento para DualSense, DualShock 4 e Xbox. Deadzone
+  ajustável só no mouse; a dos analógicos é a do jogo.
 - [ ] Resposta de pulo e movimento (buffer de entrada, tolerâncias).
 
 ### Design do jogo (opcional)

@@ -195,8 +195,9 @@ Known issues, being worked on:
 - **Streamed textures** may be stale: the texture cache hashes the full
   texture only every 8 frames, which is suspected (not confirmed) for
   textures that stream in; `PS3RECOMP_ENG_TEXHASH_FULL=1` tests it.
-- **Only the start of the first level has been played**; the rest of the
-  game is untested.
+- **Only the start of the first level has been played** (the bridge and
+  the village, 25 minutes in a row with no hang and no memory growth); the
+  rest of the game is untested.
 - **Frame pacing** is not yet even: 2% of frames in play still take
   over 50 ms (the FIFO drain and the skinning jobs are the next costs).
 - **Keyboard and mouse** have not been tested; a controller works.
