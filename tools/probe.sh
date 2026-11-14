@@ -13,7 +13,10 @@ here=${0:A:h}; source "$here/env.sh"
 label=${1:?label}; secs=${2:?seconds}; shift 2
 out=$AFRO_ROOT/cache/probe; mkdir -p "$out"
 log=$out/$label.log
-caffeinate -i "$here/run.sh" PS3RECOMP_METAL_HEADLESS=1 \
+# Muted (PS3_AUDIO_MUTE=1): the owner is at the Mac and hears a test run
+# otherwise; the title's audio still runs, paced as always. PS3_AUDIO_MUTE=0
+# after the label and seconds brings the sound back.
+caffeinate -i "$here/run.sh" PS3RECOMP_METAL_HEADLESS=1 PS3_AUDIO_MUTE=1 \
     PS3RECOMP_METAL_FRAME_DUMP="$out/$label.ppm" "$@" > "$log" 2>&1 &
 pid=$!
 echo "probe: pid $pid, log $log"
