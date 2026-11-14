@@ -192,10 +192,22 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   kept one host thread 94% busy and the render thread waited on it.
 - [x] Less CPU per draw in the FIFO drain (direct-map vertex dedupe, a
   `CMP32` loop, a four-lane texture hash): 17.8 -> 14.3 ms a frame.
+- [x] A vertex cache in the draw engine (2026-11-14,
+  `PS3RECOMP_ENG_VCACHE=0` turns it off): a draw with the same signature
+  and the same source bytes reuses its converted vertices and index list.
+  86% of the village's draws hit; the fetch, the de-duplication and the
+  index write went from 504 to 92 samples in 6 s of the RSX thread,
+  against 145 for the check (each memory page is read once a frame). In
+  the village, headless, on a Mac loaded by other work: 23.0 / 24.4 /
+  25.4 fps without the cache, 28.2 / 29.3 with it. Checked with
+  `PS3RECOMP_ENG_VCACHE_VERIFY=1`: 5.28 million hits identical to the old
+  path, none different.
 - [ ] A steady 30 fps with even frame pacing (the game's target on PS3)
-  (in progress): 28.9 fps, p95 42 ms, p99 57 ms, 2% of frames over 50 ms
-  over 60 s of a headless walk. Next costs: the drain's CPU vertex fetch
-  and the skinning job itself; streaming not profiled yet.
+  (in progress): with the vertex cache, 29.3 fps, p50 33.4 ms, p95 41 ms,
+  p99 54 ms over 40 s in the village, headless, on a loaded Mac. Still to
+  measure on an idle Mac and in other levels. Next costs on the RSX
+  thread: the copy of the vertices into the frame's buffer and the texture
+  binding; FMOD's mixer takes most of a core; streaming not profiled yet.
 - [x] The shader translation cache kept across runs (`run.sh` set a
   variable nothing read; now `PS3RECOMP_MSL_CACHE=cache/msl`): the worst
   frame of the first minutes 481 -> 261 ms.

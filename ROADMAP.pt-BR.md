@@ -203,11 +203,23 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - [x] Menos CPU por draw na drenagem da FIFO (deduplicação de vértices por
   mapa direto, laço para `CMP32`, hash de textura em quatro faixas): 17,8
   -> 14,3 ms por quadro.
+- [x] Um cache de vértices no motor de desenho (14/11/2026,
+  `PS3RECOMP_ENG_VCACHE=0` desliga): um draw com a mesma assinatura e os
+  mesmos bytes de origem reaproveita os vértices convertidos e a lista de
+  índices. 86% dos draws da vila acertam; a busca, a deduplicação e a
+  escrita de índices caíram de 504 para 92 amostras em 6 s da thread do
+  RSX, contra 145 da conferência (cada página de memória é lida uma vez por
+  quadro). Na vila, headless, com a máquina carregada por outro trabalho:
+  23,0 / 24,4 / 25,4 fps sem o cache, 28,2 / 29,3 com. Conferido com
+  `PS3RECOMP_ENG_VCACHE_VERIFY=1`: 5,28 milhões de acertos idênticos ao
+  caminho antigo, nenhum diferente.
 - [ ] 30 fps estáveis com frame pacing regular (o alvo do jogo no PS3) (em
-  andamento): 28,9 fps, p95 42 ms, p99 57 ms, 2% dos quadros acima de
-  50 ms em 60 s de caminhada headless. Próximos custos: a leitura de
-  vértices na CPU durante a drenagem e o próprio job de skinning; o
-  streaming ainda não foi perfilado.
+  andamento): com o cache de vértices, 29,3 fps, p50 33,4 ms, p95 41 ms,
+  p99 54 ms em 40 s na vila, headless, numa máquina carregada. Falta medir
+  com a máquina livre e em outras fases. Próximos custos na thread do RSX:
+  a cópia dos vértices para o buffer do quadro e a ligação de texturas; o
+  mixer do FMOD ocupa quase um núcleo inteiro; o streaming ainda não foi
+  perfilado.
 - [x] O cache de tradução de shaders guardado entre execuções (o `run.sh`
   definia uma variável que nada lia; agora `PS3RECOMP_MSL_CACHE=cache/msl`):
   pior quadro dos primeiros minutos 481 -> 261 ms.

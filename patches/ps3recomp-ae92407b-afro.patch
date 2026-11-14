@@ -6566,7 +6566,7 @@ index 00000000..b53d83cf
 +
 +#endif /* PS3RECOMP_PS3_OVERLAY_SETTINGS_H */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 19548e0a..52ef4457 100644
+index 19548e0a..e49ea76f 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -17,6 +17,7 @@
@@ -6668,7 +6668,468 @@ index 19548e0a..52ef4457 100644
          vi = rsx_vp_decompile_compact_ex(vp_uc, vp_instrs * 16u, vtex_mask,
                                           layout->mask, s_vs_hlsl,
                                           sizeof s_vs_hlsl);
-@@ -3122,6 +3166,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -2494,6 +2538,437 @@ static int dc_reserve_indices(u32 count)
+     return 1;
+ }
+ 
++
++/* ---- vertex cache ---------------------------------------------------------
++ * Every draw used to turn its index run into a reference list, collapse the
++ * repeated references through a hash map, convert each unique vertex to
++ * float4 attributes and rebuild its triangle indices -- for scenery that is
++ * the same bytes frame after frame. In Afro Samurai's first village that was
++ * 46% of the RSX thread (rsx_vertex_fetch_many, rsx_vertex_remap_build and
++ * the index write), on a thread that was 80% busy.
++ *
++ * A draw now has a signature (the primitive, the vertex layout, every array's
++ * format, stride, offset and default, the index array, the batches) and a
++ * content hash (the raw index bytes and the guest bytes of every vertex
++ * range it can reach). The converted vertices and the finished index list
++ * are kept under the signature; a later draw with the same signature whose
++ * content hash still matches takes them as they are. The hash reads the
++ * source once, which is far cheaper than converting it, and it covers
++ * everything the result depends on, so a changed vertex or index is a miss.
++ *
++ * Geometry that changes every frame (skinned characters, particles: the
++ * SPU jobs rewrite it) would only pay for the hash and the copy: a signature
++ * whose content changed twice in a row is left alone for a while, then tried
++ * again, each time for longer.
++ *
++ * Not cached: immediate-mode vertices, INLINE_ARRAY streams, arrays with a
++ * frequency divider, and anything whose source is not directly addressable.
++ *
++ *   PS3RECOMP_ENG_VCACHE=0          off
++ *   PS3RECOMP_ENG_VCACHE_MB=<n>     memory budget (256); emptied when full
++ *   PS3RECOMP_ENG_VCACHE_STATS=1    hits, misses and bypasses every 300 frames
++ *   PS3RECOMP_ENG_VCACHE_VERIFY=1   a hit still runs the old path and the two
++ *                                   results are compared (a test switch)
++ * -------------------------------------------------------------------------*/
++#define ENG_VC_SLOTS 8192u            /* power of two */
++typedef struct {
++    u64 sig;                          /* 0 = empty */
++    u64 content;
++    u8* verts;      u32 verts_bytes;
++    u32* indices;   u32 n_indices;
++    u32* cuts;      u32 n_cuts;
++    u32 n_verts, n_source_refs;
++    u8  remapped, complete, changes, backoff;
++    u32 skip_until;                   /* g.frames before which it is not tried */
++    u64 idx_hash;                     /* the index runs' pages, and the span they reach */
++    u32 idx_lo, idx_hi;
++    u8  idx_known;
++} eng_vc_entry;
++static struct {
++    eng_vc_entry* e;
++    u32 used;
++    u64 bytes, budget;
++    int on, stats, verify;
++    u32 hits, misses, bypass, skipped, stat_frame;
++    eng_vc_entry* hit;                /* this draw came from the cache */
++    eng_vc_entry* pending;            /* this draw is to be stored (indices follow) */
++    u64 draw_sig, draw_content;
++    u64 draw_idx_hash; u32 draw_idx_lo, draw_idx_hi;
++} s_vc = { .on = -1 };
++
++static inline u64 vc_rotl(u64 x, int r) { return (x << r) | (x >> (64 - r)); }
++/* Four lanes of 8 bytes: this runs at memory speed, which is the point. */
++static u64 vc_hash(const u8* p, size_t n, u64 seed)
++{
++    u64 h0 = seed ^ 0x9E3779B97F4A7C15ull, h1 = seed ^ 0xC2B2AE3D27D4EB4Full;
++    u64 h2 = seed ^ 0x165667B19E3779F9ull, h3 = seed ^ 0x27D4EB2F165667C5ull;
++    while (n >= 32) {
++        u64 w[4];
++        memcpy(w, p, 32);
++        h0 = vc_rotl(h0 ^ w[0], 29) * 0x9FB21C651E98DF25ull;
++        h1 = vc_rotl(h1 ^ w[1], 31) * 0xD6E8FEB86659FD93ull;
++        h2 = vc_rotl(h2 ^ w[2], 27) * 0xA0761D6478BD642Full;
++        h3 = vc_rotl(h3 ^ w[3], 33) * 0xE7037ED1A0B428DBull;
++        p += 32; n -= 32;
++    }
++    u64 h = h0 ^ vc_rotl(h1, 17) ^ vc_rotl(h2, 31) ^ vc_rotl(h3, 47) ^ (u64)n;
++    while (n >= 8) { u64 w; memcpy(&w, p, 8); h = vc_rotl(h ^ w, 29) * 0x9FB21C651E98DF25ull; p += 8; n -= 8; }
++    while (n) { h = (h ^ *p++) * 0x100000001B3ull; n--; }
++    h ^= h >> 32; h *= 0xD6E8FEB86659FD93ull; h ^= h >> 29;
++    return h;
++}
++static inline u64 vc_mix(u64 h, u64 v) { return vc_rotl(h ^ v, 27) * 0x9FB21C651E98DF25ull + 0x632BE59BD9B4E019ull; }
++
++/* The hash of a guest range, from the hashes of the 4 KB pages it touches,
++ * each page hashed at most once a frame. A frame's draws read the same
++ * vertex buffers over and over (measured in the first village: 170 MB of
++ * ranges a frame over 23 MB of distinct pages), and hashing each range for
++ * itself cost as much as the conversion the cache saves. Whole pages are
++ * read: a page that holds a valid byte is mapped. A page rewritten after it
++ * was hashed keeps its hash until the next frame, so a draw of geometry
++ * rewritten between two draws of one frame can be one frame late. */
++static u64* s_vc_pg_hash;
++static u32* s_vc_pg_tag;
++static u64 vc_pages(const u8* p, size_t n, u64 h)
++{
++    if (!s_vc_pg_hash) {
++        s_vc_pg_hash = (u64*)malloc(sizeof(u64) << 20);
++        s_vc_pg_tag  = (u32*)calloc(1u << 20, sizeof(u32));
++        if (!s_vc_pg_hash || !s_vc_pg_tag) { free(s_vc_pg_hash); free(s_vc_pg_tag); s_vc_pg_hash = NULL; s_vc_pg_tag = NULL; }
++    }
++    const u64 a = (u64)(p - vm_base);
++    if (!s_vc_pg_hash || !n || a + n > 0x100000000ull) return vc_hash(p, n, h);
++    const u32 tag = g.frames + 1u;
++    for (u64 pg = a >> 12, last = (a + n - 1u) >> 12; pg <= last; pg++) {
++        if (s_vc_pg_tag[pg] != tag) {
++            s_vc_pg_hash[pg] = vc_hash(vm_base + (pg << 12), 4096u, pg);
++            s_vc_pg_tag[pg] = tag;
++        }
++        h = vc_mix(h, s_vc_pg_hash[pg]);
++    }
++    return h;
++}
++
++static void vc_entry_free(eng_vc_entry* e)
++{
++    s_vc.bytes -= (u64)e->verts_bytes + (u64)e->n_indices * 4u + (u64)e->n_cuts * 4u;
++    free(e->verts); free(e->indices); free(e->cuts);
++    e->verts = NULL; e->indices = NULL; e->cuts = NULL;
++    e->verts_bytes = e->n_indices = e->n_cuts = 0;
++    e->complete = 0;
++}
++static void vc_clear(void)
++{
++    if (!s_vc.e) return;
++    for (u32 i = 0; i < ENG_VC_SLOTS; i++) if (s_vc.e[i].sig) vc_entry_free(&s_vc.e[i]);
++    memset(s_vc.e, 0, sizeof(eng_vc_entry) * ENG_VC_SLOTS);
++    s_vc.used = 0; s_vc.bytes = 0;
++    s_vc.hit = s_vc.pending = NULL;
++}
++static int vc_enabled(void)
++{
++    if (s_vc.on < 0) {
++        const char* e = getenv("PS3RECOMP_ENG_VCACHE");
++        s_vc.on = !(e && e[0] == '0');
++        e = getenv("PS3RECOMP_ENG_VCACHE_MB");
++        long mb = e && *e ? atol(e) : 256;
++        if (mb < 16) mb = 16;
++        if (mb > 4096) mb = 4096;
++        s_vc.budget = (u64)mb << 20;
++        e = getenv("PS3RECOMP_ENG_VCACHE_STATS");  s_vc.stats = e && e[0] == '1';
++        e = getenv("PS3RECOMP_ENG_VCACHE_VERIFY"); s_vc.verify = e && e[0] == '1';
++        if (s_vc.on) {
++            s_vc.e = (eng_vc_entry*)calloc(ENG_VC_SLOTS, sizeof(eng_vc_entry));
++            if (!s_vc.e) s_vc.on = 0;
++        }
++    }
++    return s_vc.on;
++}
++/* The slot for a signature: the entry, or the empty slot it would take. */
++static eng_vc_entry* vc_slot(u64 sig)
++{
++    u32 i = (u32)(sig >> 20) & (ENG_VC_SLOTS - 1u);
++    for (u32 n = 0; n < ENG_VC_SLOTS; n++, i = (i + 1u) & (ENG_VC_SLOTS - 1u))
++        if (!s_vc.e[i].sig || s_vc.e[i].sig == sig) return &s_vc.e[i];
++    return NULL;
++}
++
++/* This draw's signature (want_content = 0: nothing of the guest's memory is
++ * read) or its content hash; 0 when the draw is not one the cache takes.
++ * `plan` must be initialised for the draw. */
++static int vc_describe(const rsx_vertex_layout_plan* layout, const rsx_vertex_fetch_plan* plan,
++                       int allow_remap, int want_content, const eng_vc_entry* known,
++                       u64* out_sig, u64* out_content)
++{
++    u64 sig = vc_mix(0x41F20A5ull, g.rsx.current_primitive | ((u64)(allow_remap != 0) << 8) |
++                                   ((u64)layout->count << 16) | ((u64)layout->stride << 32));
++    sig = vc_mix(sig, plan->base_offset);
++    for (u32 slot = 0; slot < layout->count; slot++) {
++        const u32 attr = layout->attrs[slot];
++        const rsx_vertex_fetch_attr* f = &plan->attr[attr];
++        const int array = f->desc.type && f->desc.size && f->elem_size;
++        if (array && !rsx_vertex_freq_plain(f->desc.frequency, (plan->divider_mask >> attr) & 1u)) return 0;
++        sig = vc_mix(sig, attr | ((u64)f->desc.type << 8) | ((u64)f->desc.size << 16) |
++                          ((u64)f->desc.location << 24) | ((u64)f->stride << 32));
++        sig = vc_mix(sig, array ? f->desc.offset : 0xFFFFFFFFFFull);
++        u64 d[2];
++        memcpy(d, f->default_value, 16);
++        sig = vc_mix(vc_mix(sig, d[0]), d[1]);
++    }
++    u32 lo = 0xFFFFFFFFu, hi = 0;
++    u64 content = 0x5D0C0FFEEull;
++    for (u32 b = 0; b < dc.n_arr; b++) {
++        if (!dc.arr[b].count) continue;
++        const u32 first = dc.arr[b].first & 0x000FFFFFu, last = (dc.arr[b].first + dc.arr[b].count - 1u) & 0x000FFFFFu;
++        if (last < first) return 0;                       /* wraps the 20-bit index space */
++        if (first < lo) lo = first;
++        if (last > hi) hi = last;
++        sig = vc_mix(sig, 0xA000000000000000ull | dc.arr[b].first | ((u64)dc.arr[b].count << 32));
++    }
++    if (dc.n_idx) {
++        const u32 base_index = rsx_dsp_vertex_data_base_index(&g.rsx);
++        rsx_dsp_index_array ia;
++        rsx_dsp_get_index_array(&g.rsx, &ia);
++        const u32 esz = ia.is_u32 ? 4u : 2u;
++        const int restart_en = rsx_dsp_restart_index_enabled(&g.rsx, ia.is_u32);
++        const u32 restart_val = rsx_dsp_restart_index(&g.rsx);
++        const u32 ia_loc = ia.location ? RSX_LOCATION_MAIN : RSX_LOCATION_LOCAL;
++        sig = vc_mix(sig, 0xB000000000000000ull | ia.offset | ((u64)ia_loc << 32) | ((u64)esz << 40) |
++                          ((u64)(restart_en != 0) << 48));
++        sig = vc_mix(sig, base_index | ((u64)(restart_en ? restart_val : 0) << 32));
++        for (u32 b = 0; b < dc.n_idx; b++) {
++            const u32 first = dc.idx[b].first, count = dc.idx[b].count;
++            sig = vc_mix(sig, 0xC000000000000000ull | first | ((u64)count << 32));
++            if (!count) continue;
++            const u64 start = (u64)ia.offset + (u64)first * esz, bytes = (u64)count * esz;
++            if (start + bytes > 0x100000000ull) return 0;
++            if (!want_content) continue;
++            if (eng_tiled(ia_loc, (u32)start, (u32)bytes)) return 0;
++            if (!eng_guest_ptr(NULL, ia_loc, (u32)start, (u32)bytes)) return 0;
++        }
++        if (want_content) {
++            /* The index runs' pages first: while they are what they were the
++             * last time, so is the span of vertices they reach. */
++            u64 ih = 0x1D8E4E27C47D124Full;
++            for (u32 b = 0; b < dc.n_idx; b++) {
++                const u32 count = dc.idx[b].count;
++                if (!count) continue;
++                const u64 start = (u64)ia.offset + (u64)dc.idx[b].first * esz;
++                ih = vc_pages(eng_guest_ptr(NULL, ia_loc, (u32)start, count * esz), (size_t)count * esz, ih);
++            }
++            u32 ilo = 0xFFFFFFFFu, ihi = 0;
++            if (known && known->idx_known && known->idx_hash == ih) {
++                ilo = known->idx_lo; ihi = known->idx_hi;
++            } else for (u32 b = 0; b < dc.n_idx; b++) {
++                const u32 count = dc.idx[b].count;
++                if (!count) continue;
++                const u64 start = (u64)ia.offset + (u64)dc.idx[b].first * esz;
++                const u8* run = eng_guest_ptr(NULL, ia_loc, (u32)start, count * esz);
++                if (ia.is_u32) {
++                    for (u32 i = 0; i < count; i++) {
++                        const u8* q = run + (size_t)i * 4u;
++                        const u32 index = ((u32)q[0] << 24) | ((u32)q[1] << 16) | ((u32)q[2] << 8) | q[3];
++                        if (restart_en && index == restart_val) continue;
++                        const u32 el = (index + base_index) & 0x000FFFFFu;
++                        if (el < ilo) ilo = el;
++                        if (el > ihi) ihi = el;
++                    }
++                } else {
++                    u32 mn = 0xFFFFu, mx = 0; int any = 0;
++                    for (u32 i = 0; i < count; i++) {
++                        const u32 index = (u32)((run[2u * i] << 8) | run[2u * i + 1u]);
++                        if (restart_en && index == restart_val) continue;
++                        if (index < mn) mn = index;
++                        if (index > mx) mx = index;
++                        any = 1;
++                    }
++                    if (any) {
++                        /* base_index is added in a 20-bit space: a run that wraps is not taken */
++                        const u32 a = (mn + base_index) & 0x000FFFFFu, z = (mx + base_index) & 0x000FFFFFu;
++                        if (z < a) return 0;
++                        if (a < ilo) ilo = a;
++                        if (z > ihi) ihi = z;
++                    }
++                }
++            }
++            s_vc.draw_idx_hash = ih; s_vc.draw_idx_lo = ilo; s_vc.draw_idx_hi = ihi;
++            content = vc_mix(content, ih);
++            if (ilo <= ihi) { if (ilo < lo) lo = ilo; if (ihi > hi) hi = ihi; }
++        }
++    }
++    *out_sig = sig ? sig : 1;
++    if (!want_content) return 1;
++    if (lo > hi) return 0;                                /* nothing to draw */
++    /* The guest bytes every vertex of [lo, hi] can come from: one interval
++     * per array, overlapping ones (interleaved attributes) merged. */
++    struct { u32 loc; u64 s, e; } iv[RSX_DSP_NUM_VERTEX_ATTR];
++    u32 n_iv = 0;
++    for (u32 slot = 0; slot < layout->count; slot++) {
++        const rsx_vertex_fetch_attr* f = &plan->attr[layout->attrs[slot]];
++        if (!f->desc.type || !f->desc.size || !f->elem_size) continue;
++        const u64 prefix = rsx_dsp_resolve_vertex_offset(plan->base_offset, f->desc.offset);
++        const u64 start = prefix + (u64)lo * f->stride, end = prefix + (u64)hi * f->stride + f->elem_size;
++        if (end > 0x100000000ull || end <= start) return 0;
++        u32 k = 0;
++        for (; k < n_iv; k++)
++            if (iv[k].loc == f->desc.location && start <= iv[k].e && end >= iv[k].s) {
++                if (start < iv[k].s) iv[k].s = start;
++                if (end > iv[k].e) iv[k].e = end;
++                break;
++            }
++        if (k == n_iv) { iv[n_iv].loc = f->desc.location; iv[n_iv].s = start; iv[n_iv].e = end; n_iv++; }
++    }
++    for (u32 k = 0; k < n_iv; k++) {
++        const u32 len = (u32)(iv[k].e - iv[k].s);
++        if (eng_tiled(iv[k].loc, (u32)iv[k].s, len)) return 0;
++        const u8* src = eng_guest_ptr(NULL, iv[k].loc, (u32)iv[k].s, len);
++        if (!src) return 0;
++        content = vc_pages(src, len, vc_mix(content, iv[k].s | ((u64)iv[k].loc << 40) | ((u64)len << 44)));
++    }
++    *out_content = content;
++    return 1;
++}
++
++/* Before the fetch: 1 when the cache serves this draw (dc's counts and cuts
++ * are set, s_vc.hit holds the vertices and indices). */
++static int vc_lookup(const rsx_vertex_layout_plan* layout, const rsx_vertex_fetch_plan* plan, int allow_remap)
++{
++    s_vc.hit = s_vc.pending = NULL;
++    s_vc.draw_sig = 0;
++    if (!vc_enabled()) return 0;
++    if (dc.n_immediate || dc.inl || dc.inl_bytes) { s_vc.bypass++; return 0; }
++    u64 sig = 0, content = 0;
++    s_vc.draw_idx_hash = 0; s_vc.draw_idx_lo = 0xFFFFFFFFu; s_vc.draw_idx_hi = 0;
++    if (!vc_describe(layout, plan, allow_remap, 0, NULL, &sig, &content)) { s_vc.bypass++; return 0; }
++    eng_vc_entry* e = vc_slot(sig);
++    if (!e) { vc_clear(); e = vc_slot(sig); }
++    /* a signature in its back-off is not hashed: reading the source is the cost */
++    if (e->sig == sig && e->skip_until > g.frames) { s_vc.skipped++; return 0; }
++    if (!vc_describe(layout, plan, allow_remap, 1, e->sig == sig ? e : NULL, &sig, &content)) { s_vc.bypass++; return 0; }
++    s_vc.draw_sig = sig;
++    s_vc.draw_content = content;
++    if (e->sig == sig && e->complete && e->content == content &&
++        e->verts_bytes == (u64)e->n_verts * layout->stride) {
++        e->changes = 0; e->backoff = 0;
++        s_vc.hits++;
++        if (s_vc.verify) { s_vc.hit = e; return 0; }       /* the old path runs; compared after */
++        if (e->n_cuts) {
++            if (e->n_cuts > dc.cap_cuts) {
++                u32* c = (u32*)realloc(dc.cuts, (size_t)e->n_cuts * sizeof(u32));
++                if (!c) return 0;
++                dc.cuts = c; dc.cap_cuts = e->n_cuts;
++            }
++            memcpy(dc.cuts, e->cuts, (size_t)e->n_cuts * sizeof(u32));
++        }
++        dc.n_cuts = e->n_cuts;
++        dc.n_source_refs = e->n_source_refs;
++        dc.n_refs = dc.n_verts = e->n_verts;
++        dc.refs_remapped = e->remapped;
++        dc.layout = *layout;
++        s_vc.hit = e;
++        return 1;
++    }
++    if (e->sig == sig) {
++        /* the content moved: after two in a row, leave it alone for a while */
++        if (e->complete && e->changes < 255) e->changes++;
++        if (e->changes >= 2) {
++            if (e->backoff < 5) e->backoff++;
++            e->skip_until = g.frames + (15u << e->backoff);    /* 30 .. 480 frames */
++            e->changes = 0;
++            vc_entry_free(e);
++            s_vc.skipped++;
++            s_vc.draw_sig = 0;
++            return 0;
++        }
++    }
++    s_vc.misses++;
++    return 0;
++}
++
++/* After a miss's fetch: keep the converted vertices (the indices follow in
++ * vc_store_indices, when the draw gets that far). */
++static void vc_store_verts(const rsx_vertex_layout_plan* layout)
++{
++    if (!s_vc.draw_sig || s_vc.hit) return;
++    const u64 bytes = (u64)dc.n_verts * layout->stride;
++    if (!bytes || bytes > (64u << 20)) return;
++    if (s_vc.bytes + bytes + (u64)dc.n_cuts * 4u > s_vc.budget || s_vc.used * 4u > ENG_VC_SLOTS * 3u) {
++        static int said;
++        if (!said++) fprintf(stderr, "[rsx engine] vertex cache full (%u draws, %llu MB); emptied\n",
++                             s_vc.used, (unsigned long long)(s_vc.bytes >> 20));
++        vc_clear();
++    }
++    eng_vc_entry* e = vc_slot(s_vc.draw_sig);
++    if (!e) return;
++    if (e->sig == s_vc.draw_sig) vc_entry_free(e);
++    else { memset(e, 0, sizeof *e); e->sig = s_vc.draw_sig; s_vc.used++; }
++    e->verts = (u8*)malloc((size_t)bytes);
++    if (!e->verts) return;
++    memcpy(e->verts, dc.verts, (size_t)bytes);
++    e->verts_bytes = (u32)bytes;
++    if (dc.n_cuts) {
++        e->cuts = (u32*)malloc((size_t)dc.n_cuts * sizeof(u32));
++        if (!e->cuts) { vc_entry_free(e); return; }
++        memcpy(e->cuts, dc.cuts, (size_t)dc.n_cuts * sizeof(u32));
++        e->n_cuts = dc.n_cuts;
++    }
++    s_vc.bytes += bytes + (u64)dc.n_cuts * 4u;
++    e->content = s_vc.draw_content;
++    e->idx_hash = s_vc.draw_idx_hash; e->idx_lo = s_vc.draw_idx_lo; e->idx_hi = s_vc.draw_idx_hi;
++    e->idx_known = (u8)(dc.n_idx != 0);
++    e->n_verts = dc.n_verts;
++    e->n_source_refs = dc.n_source_refs;
++    e->remapped = (u8)(dc.refs_remapped != 0);
++    e->complete = 0;
++    s_vc.pending = e;
++}
++/* The finished index list of a miss (n = 0: the draw has none): the entry is
++ * whole from here on. */
++static void vc_store_indices(const u32* indices, u32 n)
++{
++    eng_vc_entry* e = s_vc.pending;
++    s_vc.pending = NULL;
++    if (!e) return;
++    if (n) {
++        e->indices = (u32*)malloc((size_t)n * sizeof(u32));
++        if (!e->indices) { vc_entry_free(e); return; }
++        memcpy(e->indices, indices, (size_t)n * sizeof(u32));
++        e->n_indices = n;
++        s_vc.bytes += (u64)n * 4u;
++    }
++    e->complete = 1;
++}
++/* PS3RECOMP_ENG_VCACHE_VERIFY: the hit against what the old path just made. */
++static void vc_verify(const rsx_vertex_layout_plan* layout, const u32* indices, u32 n_indices)
++{
++    const eng_vc_entry* e = s_vc.hit;
++    if (!e || !s_vc.verify) return;
++    static u32 bad, ok;
++    const u64 bytes = (u64)dc.n_verts * layout->stride;
++    const int same = e->n_verts == dc.n_verts && e->n_source_refs == dc.n_source_refs &&
++                     e->verts_bytes == bytes && !memcmp(e->verts, dc.verts, (size_t)bytes) &&
++                     e->n_indices == n_indices &&
++                     (!n_indices || !memcmp(e->indices, indices, (size_t)n_indices * sizeof(u32)));
++    if (same) ok++;
++    else if (bad++ < 16)
++        fprintf(stderr, "[rsx engine] VCACHE VERIFY MISMATCH: sig %016llx verts %u/%u refs %u/%u indices %u/%u\n",
++                (unsigned long long)e->sig, e->n_verts, dc.n_verts, e->n_source_refs, dc.n_source_refs,
++                e->n_indices, n_indices);
++    if (((ok + bad) % 20000u) == 0)
++        fprintf(stderr, "[rsx engine] vcache verify: %u hits identical, %u different\n", ok, bad);
++}
++static void vc_frame(void)
++{
++    if (!s_vc.stats || !s_vc.e) return;
++    if (g.frames - s_vc.stat_frame < 300u) return;
++    s_vc.stat_frame = g.frames;
++    const u32 all = s_vc.hits + s_vc.misses + s_vc.bypass + s_vc.skipped;
++    fprintf(stderr, "[rsx engine] vcache: %u draws: %u hits (%.0f%%), %u misses, %u dynamic, %u not cacheable; %u entries, %llu MB\n",
++            all, s_vc.hits, all ? 100.0 * s_vc.hits / all : 0.0, s_vc.misses, s_vc.skipped, s_vc.bypass,
++            s_vc.used, (unsigned long long)(s_vc.bytes >> 20));
++    s_vc.hits = s_vc.misses = s_vc.bypass = s_vc.skipped = 0;
++}
++
+ /* Turn this group's batches into a reference list, recording a CUT rather
+  * than fetching a phantom vertex wherever the restart sentinel appears, then
+  * collapse repeated references and fetch each unique vertex once.
+@@ -2511,8 +2986,14 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+                 memcpy(dc.verts + (u64)v * layout->stride + slot * 16u,
+                        dc.immediate[v][layout->attrs[slot]], 16u);
+         dc.n_verts = dc.n_immediate;
++        s_vc.hit = s_vc.pending = NULL;
++        s_vc.draw_sig = 0;
+         return;
+     }
++    /* The vertex cache: the same draw with the same source bytes as before
++     * takes its converted vertices and index list as they are. */
++    rsx_vertex_fetch_plan_init(&dc.fetch_plan, &g.rsx, layout, eng_fetch_ptr, NULL);
++    if (vc_lookup(layout, &dc.fetch_plan, allow_remap)) return;
+     for (u32 b = 0; b < dc.n_arr && dc.fetch_ok; b++)
+         for (u32 i = 0; i < dc.arr[b].count && dc.fetch_ok; i++)
+             if (!dc_push_ref(dc.arr[b].first + i, 0)) dc.fetch_ok = 0;
+@@ -2586,6 +3067,7 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+         return;
+     }
+     dc.n_verts = dc.n_refs;
++    vc_store_verts(layout);
+ }
+ 
+ /* ---- sink ---------------------------------------------------------------- */
+@@ -3122,6 +3604,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
          return;
      }
      if (s_pd.draws_log) {
@@ -6678,7 +7139,7 @@ index 19548e0a..52ef4457 100644
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
                  " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
                  rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
-@@ -3141,6 +3188,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3141,6 +3626,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
              fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u", u, t.location, t.offset,
                      t.format & 0xFFu, t.width, t.height);
          }
@@ -6712,6 +7173,65 @@ index 19548e0a..52ef4457 100644
          fprintf(s_pd.draws_log, "\n");
      }
      if (s_pd.draws++) return;
+@@ -3370,12 +3882,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
+     const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
+                                                     vsamplers);
+ 
+-    if (indexed) {
+-        if (!dc_reserve_indices(n_draw)) return;
+-        rsx_draw_engine_write_topology_indices(
+-            prim, dc.n_source_refs, dc.cuts, dc.n_cuts,
+-            dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL,
+-            g.indices);
++    /* The vertices and indices this draw sends: its own, or the cache's. */
++    const eng_vc_entry* const vc_hit = (s_vc.hit && !s_vc.verify) ? s_vc.hit : NULL;
++    const u8* draw_verts = vc_hit ? vc_hit->verts : dc.verts;
++    const u32* draw_indices = g.indices;
++    if (vc_hit) {
++        if (indexed) {
++            if (vc_hit->n_indices != n_draw) return;      /* cannot happen: same signature */
++            draw_indices = vc_hit->indices;
++        }
++    } else {
++        if (indexed) {
++            if (!dc_reserve_indices(n_draw)) return;
++            rsx_draw_engine_write_topology_indices(
++                prim, dc.n_source_refs, dc.cuts, dc.n_cuts,
++                dc.refs_remapped ? dc.ref_remap.occurrence_to_unique : NULL,
++                g.indices);
++        }
++        if (s_vc.verify) vc_verify(&layout, g.indices, indexed ? n_draw : 0);
++        vc_store_indices(g.indices, indexed ? n_draw : 0);
+     }
+ 
+     /* The transform constant block, then the viewport epilogue the vertex
+@@ -3487,8 +4012,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
+     }
+ 
+     const u32 uploaded = indexed ? dc.n_verts : n_draw;
+-    g.be->draw(g.be->user, topology, dc.verts, uploaded, layout.stride,
+-               indexed ? g.indices : NULL, indexed ? n_draw : 0);
++    g.be->draw(g.be->user, topology, draw_verts, uploaded, layout.stride,
++               indexed ? draw_indices : NULL, indexed ? n_draw : 0);
+     /* Counted only when the draw ran the guest's OWN programs, which is what
+      * the test hook means: a draw through the built-in pair is a draw, not
+      * evidence that the decompile-translate-compile path worked. */
+@@ -3641,6 +4166,7 @@ static void eng_present(u32 buffer_id)
+     g.last_present_surface = target;
+     g.be->present(g.be->user, g.surfaces[target].handle);
+     g.frames++;
++    vc_frame();
+     g.last_guest_draws = g.guest_draws;
+     g.guest_draws = 0;
+ }
+@@ -3738,6 +4264,7 @@ void rsx_draw_engine_shutdown(void)
+     if (g.ready && g.be->shutdown) g.be->shutdown(g.be->user);
+ 
+     rsx_draw_engine_set_guest_memory(NULL, NULL);
++    vc_clear();
+     free(dc.refs); free(dc.cuts); free(dc.verts); free(dc.immediate);
+     rsx_vertex_remap_destroy(&dc.ref_remap);
+     memset(&dc, 0, sizeof dc);
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
 index 650f342a..15a27567 100644
 --- a/libs/video/rsx_fp_decompiler.c

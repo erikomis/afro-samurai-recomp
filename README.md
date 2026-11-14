@@ -198,8 +198,9 @@ Known issues, being worked on:
 - **Only the start of the first level has been played** (the bridge and
   the village, 25 minutes in a row with no hang and no memory growth); the
   rest of the game is untested.
-- **Frame pacing** is not yet even: 2% of frames in play still take
-  over 50 ms (the FIFO drain and the skinning jobs are the next costs).
+- **Frame pacing** is not yet even: in the village, with the vertex
+  cache, 29.3 fps with a p99 of 54 ms on a loaded Mac; not yet measured on
+  an idle Mac or in other levels.
 - **Keyboard and mouse** have not been tested; a controller works.
 - One headless run stalled once while loading the level (after
   `LoadRenderThreadProc` exited); not reproduced since, not investigated.
@@ -379,6 +380,7 @@ saves with `tools/run.sh`. Details in [`launcher/README.md`](launcher/README.md)
 | `PS3_QUIT_GRACE_MS` | how long a quit waits for the game before ending it (default 3000) |
 | `PS3_RES_SCALE=1.5\|2\|3\|4` | internal resolution: the render targets at 1080p, 1440p, 4K or 5K instead of 1280×720 (experimental; 1.5 measured -3% frame rate) |
 | `PS3_DOWNSCALE=0` | supersampling off: a picture larger than the window is reduced into it with a Lanczos filter by default; `0` samples it bilinearly as before |
+| `PS3RECOMP_ENG_VCACHE=0`, `PS3RECOMP_ENG_VCACHE_MB=<n>`, `PS3RECOMP_ENG_VCACHE_STATS=1`, `PS3RECOMP_ENG_VCACHE_VERIFY=1` | the draw engine's vertex cache: off, its memory budget (256 MB), hit counts every 300 frames, and a test mode that compares every hit with the uncached result |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | MetalFX upscaling to the window, no vsync, the window's mode, screen and size (Cmd+F toggles) |
 | `PS3_AA`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_VIBRANCE`, `PS3_CONTRAST`, `PS3_VIGNETTE`, `PS3_GRAIN`, `PS3_LUT` | the present pass: FXAA/SMAA, sharpening, anisotropic filtering, colour filters, a ReShade-layout LUT |
 | `PS3_AUDIO_VOLUME=0..100`, `PS3_AUDIO_MUTE=1`, `PS3_AUDIO_DEVICE=<name>` | master volume, mute, the output device |
