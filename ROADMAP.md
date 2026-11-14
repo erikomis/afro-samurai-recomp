@@ -171,9 +171,14 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 - [x] Grass and foliage cut-outs: alpha-to-coverage emulated, and the 2D
   blits kept out of the 3D alpha-test state.
 - [ ] The grass in the courtyard confirmed by eye in a windowed session.
-- [ ] Look for other broken textures; test whether the texture cache's
-  full hash only every 8 frames leaves streamed textures stale
-  (`PS3RECOMP_ENG_TEXHASH_FULL=1`, unconfirmed).
+- [x] Textures that reached the screen late (2026-11-14). Confirmed: the
+  texture cache checked the whole texture only every 8 frames, and the
+  game updates some a little at a time, in places the quick check does not
+  read (first two 640x360 B8 maps in main memory; 16 textures in 9 minutes
+  of play). Each showed up to 8 frames late, every time. A texture caught
+  like that is now checked in full on every use
+  (`PS3RECOMP_ENG_TEXHASH_STATS=1` names them).
+- [ ] Look for other broken textures in play.
 - [ ] Every rendering bug found in play fixed, each compared with a capture
   from the PS3 in the same scene.
 
@@ -198,10 +203,10 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   86% of the village's draws hit; the fetch, the de-duplication and the
   index write went from 504 to 92 samples in 6 s of the RSX thread,
   against 145 for the check (each memory page is read once a frame). In
-  the village, headless, on a Mac loaded by other work: 23.0 / 24.4 /
-  25.4 fps without the cache, 28.2 / 29.3 with it. Checked with
-  `PS3RECOMP_ENG_VCACHE_VERIFY=1`: 5.28 million hits identical to the old
-  path, none different.
+  the village, headless, on a Mac loaded by other work: 23.0 / 23.4 /
+  24.4 / 25.4 fps without the cache, 28.2 / 29.1 / 29.3 with it. Checked
+  with `PS3RECOMP_ENG_VCACHE_VERIFY=1` over 9 minutes of fighting: 10.6
+  million hits identical to the old path, none different.
 - [ ] A steady 30 fps with even frame pacing (the game's target on PS3)
   (in progress): with the vertex cache, 29.3 fps, p50 33.4 ms, p95 41 ms,
   p99 54 ms over 40 s in the village, headless, on a loaded Mac. Still to

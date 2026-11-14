@@ -201,10 +201,6 @@ Problemas conhecidos, sendo resolvidos:
   cutscene), mas a conferência final da grama do pátio numa sessão em janela
   está pendente. Outras texturas quebradas podem restar e ainda não foram
   reportadas: abra uma [issue](https://github.com/erikomis/afro-samurai-recomp/issues) com uma captura de tela.
-- **Texturas em streaming** podem ficar desatualizadas: o cache de texturas
-  só calcula o hash da textura inteira a cada 8 quadros, o que é suspeito
-  (não confirmado) para texturas que chegam por streaming;
-  `PS3RECOMP_ENG_TEXHASH_FULL=1` testa isso.
 - **Só o começo da primeira fase foi jogado** (a ponte e a vila, 25
   minutos seguidos sem parar nem vazar memória); o resto do jogo não foi
   testado.

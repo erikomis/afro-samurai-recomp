@@ -180,9 +180,14 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - [x] Recortes de grama e folhagem: alpha-to-coverage emulado, e os blits
   2D mantidos fora do estado de alpha test do 3D.
 - [ ] A grama do pátio confirmada a olho numa sessão em janela.
-- [ ] Procurar outras texturas quebradas; testar se o hash completo do cache
-  de texturas só a cada 8 quadros deixa texturas em streaming desatualizadas
-  (`PS3RECOMP_ENG_TEXHASH_FULL=1`, não confirmado).
+- [x] Texturas que chegavam atrasadas na tela (14/11/2026). Confirmado: o
+  cache de texturas só conferia a textura inteira a cada 8 quadros, e o
+  jogo atualiza algumas aos poucos, em lugares que a conferência rápida não
+  lê (primeiro duas de 640x360 em B8 na memória principal; 16 texturas em
+  9 minutos de jogo). Cada uma aparecia até 8 quadros atrasada, todas as
+  vezes. Uma textura pega assim passa a ser conferida inteira em todo uso
+  (`PS3RECOMP_ENG_TEXHASH_STATS=1` mostra quais).
+- [ ] Procurar outras texturas quebradas jogando.
 - [ ] Cada bug de renderização encontrado jogando corrigido, cada um
   comparado com uma captura do PS3 na mesma cena.
 
@@ -210,9 +215,9 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   escrita de índices caíram de 504 para 92 amostras em 6 s da thread do
   RSX, contra 145 da conferência (cada página de memória é lida uma vez por
   quadro). Na vila, headless, com a máquina carregada por outro trabalho:
-  23,0 / 24,4 / 25,4 fps sem o cache, 28,2 / 29,3 com. Conferido com
-  `PS3RECOMP_ENG_VCACHE_VERIFY=1`: 5,28 milhões de acertos idênticos ao
-  caminho antigo, nenhum diferente.
+  23,0 / 23,4 / 24,4 / 25,4 fps sem o cache, 28,2 / 29,1 / 29,3 com.
+  Conferido com `PS3RECOMP_ENG_VCACHE_VERIFY=1` em 9 minutos de luta: 10,6
+  milhões de acertos idênticos ao caminho antigo, nenhum diferente.
 - [ ] 30 fps estáveis com frame pacing regular (o alvo do jogo no PS3) (em
   andamento): com o cache de vértices, 29,3 fps, p50 33,4 ms, p95 41 ms,
   p99 54 ms em 40 s na vila, headless, numa máquina carregada. Falta medir
