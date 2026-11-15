@@ -394,6 +394,8 @@ dividir os saves com o `tools/run.sh`. Detalhes em
 | `PS3RECOMP_ENG_VCACHE=0`, `PS3RECOMP_ENG_VCACHE_MB=<n>`, `PS3RECOMP_ENG_VCACHE_STATS=1`, `PS3RECOMP_ENG_VCACHE_VERIFY=1` | o cache de vértices do motor de desenho: desligado, o limite de memória (256 MB), contagem de acertos a cada 300 quadros, e um modo de teste que compara cada acerto com o resultado sem cache |
 | `PS3_SHADER_TIMING=1` | registra quanto cada pipeline novo custou à thread do RSX: as duas funções e o estado do pipeline, em ms |
 | `AFRO_GAME_SPEED=<50-100>` | assistência: o jogo inteiro mais lento, em porcentagem (inimigos, chefes, avisos de ataque e o tempo para responder); o som mantém o tom; 100 é o ritmo do console |
+| `AFRO_BUTTON_ICONS=auto\|playstation\|xbox\|keyboard` | os avisos de botão: os símbolos PlayStation do jogo, A B X Y, ou as teclas configuradas; auto segue o controle conectado ao abrir |
+| `PS3RECOMP_ENG_TEXDUMP=<pasta>` | desenvolvimento: despeja o primeiro nível de cada textura 2D pequena uma vez, para achar a arte de um jogo (como os ícones dos botões foram achados) |
 | `AFRO_MEMSCAN=<pasta>` | desenvolvimento: um scanner da memória do jogo comandado por um arquivo (`port/memscan.cpp`), para achar onde o jogo guarda um valor |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | ampliação MetalFX até a janela, sem vsync, o modo, a tela e o tamanho da janela (Cmd+F alterna) |
 | `PS3_AA`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_VIBRANCE`, `PS3_CONTRAST`, `PS3_VIGNETTE`, `PS3_GRAIN`, `PS3_LUT` | o passe final: FXAA/SMAA, nitidez, filtragem anisotrópica, filtros de cor, um LUT no layout do ReShade |

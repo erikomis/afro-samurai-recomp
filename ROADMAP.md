@@ -350,8 +350,18 @@ a port bug and a bug of the original game are different things.
   repeating the previous frame. The scenery follows the camera; fast-moving
   characters smear, and the game's HUD is interpolated with the rest (not
   separated yet). Still to be looked at by eye, in play.
+- [x] Button icons that follow the controller (2026-11-14,
+  `AFRO_BUTTON_ICONS=auto|playstation|xbox|keyboard`, the inFAMOUS 2 port's
+  idea redone for this game). The game draws each button of its prompts
+  from a 64x64 texture of its own; the port recognises the four face
+  buttons (cross, circle, square, triangle) and redraws them in place:
+  A B X Y with an Xbox controller, the bound key with none. With a
+  PlayStation controller nothing changes. Seen in the menu (Select / Back)
+  in both modes. The shoulder buttons have not shown up in any prompt yet;
+  a controller connected after the game started does not change the icons
+  already drawn.
 - [ ] Still to bring from the other ports: mods and texture packs
-  (`PS3_MODS_DIR`), the tone controls, wide screens, button icons. (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
+  (`PS3_MODS_DIR`), the tone controls, wide screens. (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
 - [ ] Signed in-place app updates (needs an updater key; `launcher/README.md`).
 
 ### Other platforms

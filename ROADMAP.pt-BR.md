@@ -366,8 +366,17 @@ bug do port e bug do jogo original são coisas diferentes.
   anterior. O cenário acompanha a câmera; personagens em movimento rápido
   borram, e o HUD do jogo é interpolado junto (ainda sem separação).
   Falta ver com os olhos, jogando.
+- [x] Ícones dos botões que acompanham o controle (14/11/2026,
+  `AFRO_BUTTON_ICONS=auto|playstation|xbox|keyboard`, a ideia do port do
+  inFAMOUS 2 refeita para este jogo). O jogo desenha cada botão dos avisos
+  com uma textura própria de 64x64; o port reconhece as quatro da frente
+  (X, círculo, quadrado, triângulo) e as redesenha no lugar: A B X Y com um
+  controle Xbox, a tecla configurada sem controle. Com controle PlayStation
+  nada muda. Visto no menu (Select / Back) nos dois modos. Os botões de
+  ombro ainda não apareceram em nenhum aviso; um controle ligado depois que
+  o jogo abriu não troca os ícones já desenhados.
 - [ ] Ainda a trazer dos outros ports: mods e pacotes de textura
-  (`PS3_MODS_DIR`), os controles de tom, telas largas, ícones dos botões. (A saída limpa já estava aqui:
+  (`PS3_MODS_DIR`), os controles de tom, telas largas. (A saída limpa já estava aqui:
   `PS3_QUIT_GRACE_MS`.)
 - [ ] Atualização do app no lugar, assinada (precisa de uma chave do updater;
   `launcher/README.md`).

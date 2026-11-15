@@ -659,6 +659,7 @@ int main(int argc, char** argv)
         return 1;
     }
     { extern void afro_memscan_start(void); afro_memscan_start(); }   /* AFRO_MEMSCAN: dev tool, port/memscan.cpp */
+    { extern void afro_glyphs_start(void); afro_glyphs_start(); }     /* AFRO_BUTTON_ICONS: port/glyphs.cpp */
 
     uint32_t entry = ppu_load_elf(argv[1]);
     if (!entry) {
