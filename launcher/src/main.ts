@@ -22,6 +22,7 @@ export interface Settings {
   windowMode: string;
   display: string;
   vsync: boolean;
+  frameGen: boolean;
   upscale: string;
   resScale: string;
   gameIcon: boolean;
@@ -478,6 +479,7 @@ function bindSettings() {
   bindCheck("q-awake", "keepAwake");
   bindQuickFullscreen();
   bindCheck("vsync", "vsync");
+  bindCheck("frame-gen", "frameGen");
   bindCheck("mouse-on", "mouse");
   bindCheck("mouse-invert", "mouseInvertY");
   bindCheck("mouse-invert-x", "mouseInvertX");
@@ -615,6 +617,7 @@ const DEFAULTS: Partial<Settings> = {
   windowMode: "windowed",
   display: "",
   vsync: true,
+  frameGen: false,
   upscale: "",
   resScale: "",
   gameIcon: false,

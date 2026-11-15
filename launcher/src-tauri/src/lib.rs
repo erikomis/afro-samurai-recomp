@@ -83,6 +83,9 @@ pub struct Settings {
     pub display: String,
     /// PS3_VSYNC=0 when off.
     pub vsync: bool,
+    /// PS3_FRAMEGEN=1: MetalFX frame interpolation, a made-up picture
+    /// between every two of the game's (experimental, macOS 26+).
+    pub frame_gen: bool,
     /// PS3_UPSCALE: "" (a plain scale) or "metalfx" (macOS 13+).
     pub upscale: String,
     /// PS3_RES_SCALE: the internal resolution as a multiple of 1280x720,
@@ -198,6 +201,7 @@ impl Default for Settings {
             window_mode: "windowed".into(),
             display: String::new(),
             vsync: true,
+            frame_gen: false,
             upscale: String::new(),
             res_scale: String::new(),
             game_icon: false,
@@ -1204,6 +1208,9 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     if !display.is_empty() && !display.contains(['\n', '\r']) {
         set("PS3_DISPLAY", display.to_string());
     }
+    if s.frame_gen {
+        set("PS3_FRAMEGEN", "1".into());
+    }
     if !s.vsync {
         set("PS3_VSYNC", "0".into());
     }
@@ -1620,6 +1627,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_INPUT_MAP",        // bindings, input mode, mouse camera, rumble
     "PS3_PAD_ADAPTIVE",     // DualSense triggers, light bar and gyro
     "PS3_OVERLAY_INI",      // the in-game menu and HUD
+    "PS3_FRAMEGEN_VPCONST", // frame generation
     "PS3RECOMP_MSL_CACHE",  // the shader translation cache
     "SPURS_JC_JOBLIST_PAR", // the skinning jobs on four threads
     "PS3_QUIT_GRACE_MS",    // Stop and closing the window quit the game cleanly
@@ -3259,6 +3267,8 @@ mod tests {
         st.overlay_hud = true;
         let e = env(&st);
         assert_eq!((e["PS3_OVERLAY_LANG"].as_str(), e["PS3_OVERLAY_HUD"].as_str()), ("en", "1"));
+        st.frame_gen = true;
+        assert_eq!(env(&st)["PS3_FRAMEGEN"], "1");
         st.overlay = false;
         let e = env(&st);
         assert_eq!(e["PS3_OVERLAY"], "0");
@@ -3393,7 +3403,7 @@ mod tests {
             "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_AA", "PS3_SHARPEN", "PS3_ANISO", "PS3_DISPLAY_GAMMA", "PS3_VIBRANCE", "PS3_CONTRAST",
             "PS3_VIGNETTE", "PS3_GRAIN", "PS3_LUT", "PS3_LUT_STRENGTH", "PS3_INPUT_MAP", "PS3_INPUT_MODE", "PAD_NO_KEYBOARD",
             "PS3_MOUSE_SENS", "PS3_MOUSE_INVERT_X", "PS3_MOUSE_INVERT_Y", "PS3_MOUSE_DEADZONE", "PS3_MOUSE_CAPTURE", "PS3_RUMBLE",
-            "PS3_RUMBLE_STRENGTH", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
+            "PS3_RUMBLE_STRENGTH", "PS3_FRAMEGEN", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
             "PS3_PAD_GYRO_INVERT_Y", "PS3_MUTE", "PS3_AUDIO_MUTE", "PS3_AUDIO_VOLUME", "PS3_AUDIO_DEVICE", "PS3_AUDIO_DOWNMIX",
             "PS3RECOMP_METAL_FPS", "PS3RECOMP_MSL_CACHE", "SPURS_JC_JOBLIST_PAR", "PS3_QOS", "PS3_FRAMECLOCK_US", "PS3_LANG",
             "PS3_APP_ICON",
