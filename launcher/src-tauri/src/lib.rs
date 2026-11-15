@@ -153,6 +153,9 @@ pub struct Settings {
     /// AFRO_GAME_SPEED in percent (50-100): the whole game slower, an assist
     /// for the fights. Passed only when it is not 100.
     pub game_speed: u32,
+    /// AFRO_BUTTON_ICONS: "" (auto, by the controller connected), playstation,
+    /// xbox or keyboard.
+    pub button_icons: String,
     pub audio_mute: bool,
     pub audio_device: String,
     /// PS3_AUDIO_DOWNMIX=itu: the multichannel mix folded down to stereo
@@ -239,6 +242,7 @@ impl Default for Settings {
             pad_gyro_invert_y: false,
             audio_volume: 100,
             game_speed: 100,
+            button_icons: String::new(),
             audio_mute: false,
             audio_device: String::new(),
             audio_downmix: false,
@@ -1215,6 +1219,9 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     if s.frame_gen {
         set("PS3_FRAMEGEN", "1".into());
     }
+    if matches!(s.button_icons.as_str(), "playstation" | "xbox" | "keyboard") {
+        set("AFRO_BUTTON_ICONS", s.button_icons.clone());
+    }
     if s.game_speed != 100 {
         set("AFRO_GAME_SPEED", s.game_speed.clamp(50, 100).to_string());
     }
@@ -1636,6 +1643,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_OVERLAY_INI",      // the in-game menu and HUD
     "PS3_FRAMEGEN_VPCONST", // frame generation
     "AFRO_GAME_SPEED",      // the game speed assist
+    "AFRO_BUTTON_ICONS",    // button prompts that follow the controller
     "PS3RECOMP_MSL_CACHE",  // the shader translation cache
     "SPURS_JC_JOBLIST_PAR", // the skinning jobs on four threads
     "PS3_QUIT_GRACE_MS",    // Stop and closing the window quit the game cleanly
@@ -3282,6 +3290,10 @@ mod tests {
         st.game_speed = 5;
         assert_eq!(env(&st)["AFRO_GAME_SPEED"], "50");
         st.game_speed = 100;
+        st.button_icons = "xbox".into();
+        assert_eq!(env(&st)["AFRO_BUTTON_ICONS"], "xbox");
+        st.button_icons = "nintendo".into();
+        assert!(!env(&st).contains_key("AFRO_BUTTON_ICONS"));
         st.overlay = false;
         let e = env(&st);
         assert_eq!(e["PS3_OVERLAY"], "0");
@@ -3416,7 +3428,7 @@ mod tests {
             "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_AA", "PS3_SHARPEN", "PS3_ANISO", "PS3_DISPLAY_GAMMA", "PS3_VIBRANCE", "PS3_CONTRAST",
             "PS3_VIGNETTE", "PS3_GRAIN", "PS3_LUT", "PS3_LUT_STRENGTH", "PS3_INPUT_MAP", "PS3_INPUT_MODE", "PAD_NO_KEYBOARD",
             "PS3_MOUSE_SENS", "PS3_MOUSE_INVERT_X", "PS3_MOUSE_INVERT_Y", "PS3_MOUSE_DEADZONE", "PS3_MOUSE_CAPTURE", "PS3_RUMBLE",
-            "PS3_RUMBLE_STRENGTH", "AFRO_GAME_SPEED", "PS3_FRAMEGEN", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
+            "PS3_RUMBLE_STRENGTH", "AFRO_BUTTON_ICONS", "AFRO_GAME_SPEED", "PS3_FRAMEGEN", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
             "PS3_PAD_GYRO_INVERT_Y", "PS3_MUTE", "PS3_AUDIO_MUTE", "PS3_AUDIO_VOLUME", "PS3_AUDIO_DEVICE", "PS3_AUDIO_DOWNMIX",
             "PS3RECOMP_METAL_FPS", "PS3RECOMP_MSL_CACHE", "SPURS_JC_JOBLIST_PAR", "PS3_QOS", "PS3_FRAMECLOCK_US", "PS3_LANG",
             "PS3_APP_ICON",

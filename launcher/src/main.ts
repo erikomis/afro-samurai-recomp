@@ -57,6 +57,7 @@ export interface Settings {
   padGyroInvertY: boolean;
   audioVolume: number;
   gameSpeed: number;
+  buttonIcons: string;
   audioMute: boolean;
   audioDevice: string;
   audioDownmix: boolean;
@@ -492,6 +493,7 @@ function bindSettings() {
   bindCheck("pad-light-hit", "padLightHit");
   bindCheck("pad-gyro-invert", "padGyroInvertY");
   bindSelect("pad-gyro-mode", "padGyroMode");
+  bindSelect("button-icons", "buttonIcons");
   bindText("pad-light", "padLight");
   bindCheck("parallel-jobs", "parallelJobs");
   bindCheck("high-priority", "highPriority");
@@ -654,6 +656,7 @@ const DEFAULTS: Partial<Settings> = {
   padGyroInvertY: false,
   audioVolume: 100,
   gameSpeed: 100,
+  buttonIcons: "",
   audioMute: false,
   audioDevice: "",
   audioDownmix: false,
