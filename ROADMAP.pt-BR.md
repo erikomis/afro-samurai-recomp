@@ -303,6 +303,16 @@ bug do port e bug do jogo original são coisas diferentes.
 - [ ] Checkpoints extras que restaurem vida, inimigos, scripts e flags sem
   softlocks.
 - [ ] Um balanceamento opcional dos chefes (avisos de ataque, dano, timing).
+  Primeiro passo (14/11/2026): **velocidade do jogo** (`AFRO_GAME_SPEED=50-100`,
+  o controle em Jogo > Assistência no launcher). Abaixo de 100% tudo fica
+  mais lento por igual, inclusive os avisos de ataque e a janela para
+  responder; o som mantém o tom. Medido na vila: 29,3 fps a 100%, 22,4 a
+  75% (p50 44,5 ms, desvio 2,9). É um instrumento grosso: não mexe em dano
+  nem em um chefe só. Para escalar o dano recebido falta achar onde o jogo
+  guarda a vida do Afro: o `port/memscan.cpp` (`AFRO_MEMSCAN`) é o scanner
+  de memória feito para isso; três buscas (valores que caem enquanto ele
+  apanha) ainda não isolaram o endereço. Nenhum chefe foi alcançado neste
+  port, então nada disto foi provado contra um.
 - [ ] Uma lista de golpes e feedback de combos; cutscenes puláveis onde o
   estado depois delas for seguro de montar.
 

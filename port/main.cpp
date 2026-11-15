@@ -288,6 +288,24 @@ static DWORD WINAPI frame_clock(LPVOID)
      * a repeated or dropped frame about every half second. */
     unsigned long long vblank_us = 16683;
     { const char* e = getenv("PS3_VBLANK_US"); if (e && atoi(e) > 0) vblank_us = (unsigned)atoi(e); }
+    /* AFRO_GAME_SPEED=<50-100>: the whole game slower, in percent. The title
+     * steps its logic once per flip and flips every second vblank, so a
+     * longer vblank slows everything alike: enemies, bosses, their attacks'
+     * warnings and the windows to answer them. An assist for the fights the
+     * 2009 reviews called unfair; the title has no easier setting of its own.
+     * 100 is the console's pace. It cannot go faster: the port has no room
+     * above 30 frames a second. The sound keeps its own clock, so music and
+     * voices play at their normal pitch. PS3_VBLANK_US, when set, wins. */
+    if (!getenv("PS3_VBLANK_US")) {
+        const char* e = getenv("AFRO_GAME_SPEED");
+        int pct = e && *e ? atoi(e) : 100;
+        if (pct < 50) pct = 50;
+        if (pct > 100) pct = 100;
+        if (pct != 100) {
+            vblank_us = vblank_us * 100ull / (unsigned)pct;
+            fprintf(stderr, "[afro] game speed %d%% (vblank every %llu us)\n", pct, vblank_us);
+        }
+    }
     unsigned long long next_tick = mono_us(), last_pump = 0;
     /* The flip request count at the last present, and when: a flip already
      * presented through the pending flag must not be presented again when
@@ -640,6 +658,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "ERROR: could not allocate the guest address space\n");
         return 1;
     }
+    { extern void afro_memscan_start(void); afro_memscan_start(); }   /* AFRO_MEMSCAN: dev tool, port/memscan.cpp */
 
     uint32_t entry = ppu_load_elf(argv[1]);
     if (!entry) {
