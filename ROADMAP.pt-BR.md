@@ -343,10 +343,21 @@ bug do port e bug do jogo original são coisas diferentes.
   depois; um passo 5K (4x). `test_metal_downscale.m`; numa janela 1280x720
   (2560x1440 pixels) 3x e 4x rodaram a abertura a 59 fps. Ainda não visto
   no jogo em si.
-- [ ] Ainda a trazer dos outros ports, nesta ordem: a geração de quadros
-  (`PS3_FRAMEGEN`), mods e pacotes de textura (`PS3_MODS_DIR`), compilação
-  de shaders em segundo plano, os controles de tom, telas largas, ícones
-  dos botões. (A saída limpa já estava aqui:
+- [x] Geração de quadros (14/11/2026, `PS3_FRAMEGEN=1`, experimental,
+  desligada por padrão, macOS 26+), dos ports de inFAMOUS 2 e Resistance 2:
+  o MetalFX cria uma imagem entre cada dois quadros do jogo e a tela mostra
+  60 por segundo. A câmera vem das constantes de vértice c0-c3 do jogo
+  (transpostas; o cenário em espaço de mundo compartilha uma matriz por
+  quadro) e a profundidade do alvo 3D, que aqui é invertida. Em janela:
+  300 quadros do jogo, 300 gerados e 300 reais apresentados a cada 10 s;
+  2,5 ms de GPU por quadro. No autoteste (um quadro real escondido e
+  refeito a partir dos vizinhos, com a câmera girando): erro médio 2,5 e
+  5,6 contra 5,4 e 13,0 da mistura simples e 7,1 e 15,8 de repetir o quadro
+  anterior. O cenário acompanha a câmera; personagens em movimento rápido
+  borram, e o HUD do jogo é interpolado junto (ainda sem separação).
+  Falta ver com os olhos, jogando.
+- [ ] Ainda a trazer dos outros ports: mods e pacotes de textura
+  (`PS3_MODS_DIR`), os controles de tom, telas largas, ícones dos botões. (A saída limpa já estava aqui:
   `PS3_QUIT_GRACE_MS`.)
 - [ ] Atualização do app no lugar, assinada (precisa de uma chave do updater;
   `launcher/README.md`).

@@ -327,9 +327,21 @@ a port bug and a bug of the original game are different things.
   after it; a 5K (4x) step. `test_metal_downscale.m`; in a 1280x720 window
   (2560x1440 pixels) 3x and 4x ran the intro at 59 fps. Not yet looked at
   in gameplay.
-- [ ] Still to bring from the other ports, in this order: frame generation
-  (`PS3_FRAMEGEN`), mods and texture packs (`PS3_MODS_DIR`), background
-  shader compilation, the tone controls, wide screens, button icons. (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
+- [x] Frame generation (2026-11-14, `PS3_FRAMEGEN=1`, experimental, off
+  by default, macOS 26+), from the inFAMOUS 2 and Resistance 2 ports:
+  MetalFX makes a picture between every two of the game's frames and the
+  screen shows 60 a second. The camera comes from the game's vertex
+  constants c0-c3 (transposed; the scenery in world space shares one matrix
+  a frame) and the 3D target's depth, which is reversed here. In a window:
+  300 game frames, 300 generated and 300 real ones presented every 10 s;
+  2.5 ms of GPU a frame. In the self-test (a real frame withheld and
+  rebuilt from its neighbours, with the camera turning): mean error 2.5
+  and 5.6 against 5.4 and 13.0 for a plain blend and 7.1 and 15.8 for
+  repeating the previous frame. The scenery follows the camera; fast-moving
+  characters smear, and the game's HUD is interpolated with the rest (not
+  separated yet). Still to be looked at by eye, in play.
+- [ ] Still to bring from the other ports: mods and texture packs
+  (`PS3_MODS_DIR`), the tone controls, wide screens, button icons. (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
 - [ ] Signed in-place app updates (needs an updater key; `launcher/README.md`).
 
 ### Other platforms

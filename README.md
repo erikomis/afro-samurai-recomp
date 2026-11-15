@@ -377,6 +377,7 @@ saves with `tools/run.sh`. Details in [`launcher/README.md`](launcher/README.md)
 | `PS3_QUIT_GRACE_MS` | how long a quit waits for the game before ending it (default 3000) |
 | `PS3_RES_SCALE=1.5\|2\|3\|4` | internal resolution: the render targets at 1080p, 1440p, 4K or 5K instead of 1280×720 (experimental; 1.5 measured -3% frame rate) |
 | `PS3_DOWNSCALE=0` | supersampling off: a picture larger than the window is reduced into it with a Lanczos filter by default; `0` samples it bilinearly as before |
+| `PS3_FRAMEGEN=1` (`PS3_FRAMEGEN_LOG=1`, `PS3_FRAMEGEN_TEST=<dir>`, `PS3_FRAMEGEN_VPCONST`, `PS3_FRAMEGEN_VPCONST_ROWVEC`, `PS3_FRAMEGEN_LOG_CONSTS=<s>`) | frame generation, experimental, macOS 26+: a MetalFX picture between every two game frames, 60 on screen; its 10 s report, its headless self-test, where the camera is in the vertex constants (set by the port: slot 0, transposed), and a dump of the constants to find it |
 | `PS3RECOMP_ENG_VCACHE=0`, `PS3RECOMP_ENG_VCACHE_MB=<n>`, `PS3RECOMP_ENG_VCACHE_STATS=1`, `PS3RECOMP_ENG_VCACHE_VERIFY=1` | the draw engine's vertex cache: off, its memory budget (256 MB), hit counts every 300 frames, and a test mode that compares every hit with the uncached result |
 | `PS3_SHADER_TIMING=1` | log what each new pipeline cost the RSX thread: the two functions and the pipeline state, in ms |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | MetalFX upscaling to the window, no vsync, the window's mode, screen and size (Cmd+F toggles) |

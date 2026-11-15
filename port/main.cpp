@@ -540,6 +540,13 @@ static void harness_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1,
  * (#648) and reports 249 MB of VRAM (#660), both of which this title needs. */
 static void afro_defaults(void)
 {
+    /* PS3_FRAMEGEN_VPCONST / _ROWVEC   where frame generation (PS3_FRAMEGEN=1,
+     *     off unless asked for) finds the camera: the title keeps its
+     *     world-view-projection in vertex constants c0..c3, as the transpose
+     *     the toolkit's vote expects (clip = (P, 1) . C). The scenery, drawn
+     *     in world space, shares one matrix a frame, and that is the camera. */
+    setenv("PS3_FRAMEGEN_VPCONST", "0", 0);
+    setenv("PS3_FRAMEGEN_VPCONST_ROWVEC", "1", 0);
     /* PS3_MMAPPER_TRACK    real map/unmap/free bookkeeping. The title creates
      *     and destroys 256 KB mempools constantly and places its own 1 MB heap
      *     pages with map_memory; the untracked cursor overlapped the two

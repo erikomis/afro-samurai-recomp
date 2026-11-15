@@ -6586,18 +6586,20 @@ index 00000000..b53d83cf
 +
 +#endif /* PS3RECOMP_PS3_OVERLAY_SETTINGS_H */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 19548e0a..13c287be 100644
+index 19548e0a..8aab205d 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
-@@ -17,6 +17,7 @@
+@@ -17,6 +17,9 @@
  #include "rsx_restart_cuts.h"
  #include "rsx_tiling.h"
  #include "rsx_vertex_formats.h"
 +#include "rsx_vertex_compact.h"
++#include <math.h>
++#include <pthread.h>     /* PS3_FRAMEGEN: the port hands its camera over from another thread */
  #include "rsx_vp_decompiler.h"
  
  #include <stdio.h>
-@@ -149,6 +150,7 @@ typedef struct {
+@@ -149,6 +152,7 @@ typedef struct {
      u32 depth;                  /* slices of a 3D texture, else 1 */
      u32 levels;                 /* SET_TEXTURE_FORMAT mipmap count it was built with */
      int rewritten;              /* guest bytes rewritten by the engine itself */
@@ -6605,7 +6607,7 @@ index 19548e0a..13c287be 100644
  
  } eng_texture;
  
-@@ -431,6 +433,24 @@ void rsx_draw_engine_decode_render_state(const rsx_dispatch* rsx,
+@@ -431,6 +435,24 @@ void rsx_draw_engine_decode_render_state(const rsx_dispatch* rsx,
      rsx_dsp_surface sf;
      rsx_dsp_get_surface(rsx, &sf);
      rs->alpha_ref_format = sf.color_format;
@@ -6630,7 +6632,7 @@ index 19548e0a..13c287be 100644
      rs->rt_fp16 = sf.color_format == RSX_SURFACE_FMT_F_W16Z16Y16X16;
      rs->blend_enable = rsx_dsp_reg(rsx, M_BLEND_ENABLE) & 1;
      const u32 sfac = rsx_dsp_reg(rsx, M_BLEND_SFACTOR);
-@@ -1317,15 +1337,28 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
+@@ -1317,15 +1339,28 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
      if (rsx_tiling_active()) rsx_tiling_footprint(location, offset, span, &offset, &span);
      const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
      if (!src) { *readable = 0; return 0; }
@@ -6663,7 +6665,7 @@ index 19548e0a..13c287be 100644
      *readable = 1;
      return hash;
  }
-@@ -1528,9 +1561,29 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1528,9 +1563,29 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
              if (e->rewritten && readable) {
                  hash = ~e->content_hash;
                  e->rewritten = 0;
@@ -6694,7 +6696,7 @@ index 19548e0a..13c287be 100644
                  e->last_full_frame = g.frames;
              }
              if (readable) e->sparse_hash = sparse;
-@@ -2173,6 +2226,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2173,6 +2228,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
       * identity only for a program that tests them. */
      const int vp_branch_bits_used = !fixed && rsx_vp_uses_branch_bits(vp_uc, vp_instrs * 16u);
      const u32 vp_branch_bits = vp_branch_bits_used ? rsx_dsp_reg(&g.rsx, 0x1FF8u) : 0;
@@ -6702,7 +6704,7 @@ index 19548e0a..13c287be 100644
      const u32 ucp = fixed ? 0 : eng_user_clip_key();
      const u32 dbz = fixed ? 0 : s_dbz.unit;   /* eng_depth_bounds_prepare: unit + 1 */
  
-@@ -2238,6 +2292,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2238,6 +2294,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          key = eng_fnv1a(&fixed_tag, sizeof fixed_tag, key);
      } else {
          key = eng_vp_hash(vp_uc, vp_instrs * 16u, key);
@@ -6712,7 +6714,7 @@ index 19548e0a..13c287be 100644
          if (vp_branch_bits_used) key = eng_fnv1a(&vp_branch_bits, sizeof vp_branch_bits, key);
          key = rsx_fp_structural_hash(fp_uc, fp_size, key);
          if (!key) return 0;
-@@ -2288,6 +2345,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2288,6 +2347,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          snprintf(s_ps_hlsl, sizeof s_ps_hlsl, "%s", kEngFixedPS);
      } else {
          rsx_vp_set_branch_bits(vp_branch_bits);
@@ -6727,7 +6729,7 @@ index 19548e0a..13c287be 100644
          vi = rsx_vp_decompile_compact_ex(vp_uc, vp_instrs * 16u, vtex_mask,
                                           layout->mask, s_vs_hlsl,
                                           sizeof s_vs_hlsl);
-@@ -2494,6 +2559,487 @@ static int dc_reserve_indices(u32 count)
+@@ -2494,6 +2561,487 @@ static int dc_reserve_indices(u32 count)
      return 1;
  }
  
@@ -7215,7 +7217,7 @@ index 19548e0a..13c287be 100644
  /* Turn this group's batches into a reference list, recording a CUT rather
   * than fetching a phantom vertex wherever the restart sentinel appears, then
   * collapse repeated references and fetch each unique vertex once.
-@@ -2511,8 +3057,14 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2511,8 +3059,14 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
                  memcpy(dc.verts + (u64)v * layout->stride + slot * 16u,
                         dc.immediate[v][layout->attrs[slot]], 16u);
          dc.n_verts = dc.n_immediate;
@@ -7230,15 +7232,355 @@ index 19548e0a..13c287be 100644
      for (u32 b = 0; b < dc.n_arr && dc.fetch_ok; b++)
          for (u32 i = 0; i < dc.arr[b].count && dc.fetch_ok; i++)
              if (!dc_push_ref(dc.arr[b].first + i, 0)) dc.fetch_ok = 0;
-@@ -2586,6 +3138,7 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2586,6 +3140,347 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
          return;
      }
      dc.n_verts = dc.n_refs;
 +    vc_store_verts(layout);
++}
++
++/* ---- Frame generation (PS3_FRAMEGEN=1) -----------------------------------
++ * The backend interpolates a frame between every two the title renders
++ * (Metal: MTLFXFrameInterpolator) and needs, per frame, the depth buffer and
++ * where each pixel was a frame ago. A PS3 title wrote no motion vectors; the
++ * camera's part of the motion comes from a matrix M (pixel + depth ->
++ * position relative to the camera, world axes) and the camera's world
++ * position:
++ *     this frame   P  = (u, v, z, 1) . M_cur          (row vector)
++ *     moved        P' = P + (eye_cur - eye_prev)       (same point, seen from the previous eye)
++ *     last frame   (u', v', z', w') = P' . inverse(M_prev)
++ * Objects that move on their own get the camera's motion only; the
++ * interpolator's own flow estimate has to do the rest.
++ *
++ * Where the camera comes from:
++ *  - PS3_FRAMEGEN_VPCONST=<n>: the title's world view-projection sits in
++ *    vertex constants c[n..n+3] (rows: clip = c[n+i] . (P, 1)). Every 3D draw
++ *    of the frame votes with that matrix (perspective ones, viewport depth
++ *    range 0..1, so a first-person weapon squeezed into a depth slice and an
++ *    orthographic shadow cascade do not); the most common one is the frame's
++ *    camera and the depth target its draws used is the frame's depth. The eye
++ *    is the matrix's own centre of projection. Resistance 2: 8.
++ *    PS3_FRAMEGEN_VPCONST_ROWVEC=1: the constants hold the transpose
++ *    (clip = (P, 1) . C, the row-vector convention). Afro Samurai: slot 0,
++ *    transposed; its world pass also uses a reversed depth range (viewport
++ *    scale -1, translate 1), which is taken as well and passed on.
++ *  - otherwise the port's rsx_draw_engine_framegen_camera, with the
++ *    display-sized depth buffer.
++ * PS3_FRAMEGEN_HUD_AFTER=<fp hex>[,..]: the programs that composite the 3D
++ * picture onto the display surface; the first other draw into it after one
++ * starts the overlay (its HUD), which is not interpolated. Without one the
++ * whole frame is interpolated, HUD and all. PS3_FRAMEGEN_STATIC_BELOW=<z>:
++ * depth below z is drawn with the camera (a first-person weapon) and gets no
++ * motion. */
++static pthread_mutex_t s_fg_lock = PTHREAD_MUTEX_INITIALIZER;
++#define ENG_FG_VOTES 8
++static struct {
++    int on;                      /* -1 unread */
++    int vpconst;                 /* -1: none */
++    int rowvec;                  /* PS3_FRAMEGEN_VPCONST_ROWVEC: clip = (P, 1) . C, the constants' transpose */
++    int cur_reversed;            /* the voted draws' viewport maps depth 1 near .. 0 far */
++    float static_below;
++    int hud_n;
++    u64 hud_fp[8];
++    u32 frame;                   /* the frame the flags below belong to */
++    int after, scene_taken;
++    u32 scene_surface;
++    struct { float c[16]; u32 zslot, zw, zh; float vw, vh, sx, sy, sz, tx, ty, tz; u32 n; } vote[ENG_FG_VOTES];
++    u32 n_votes;
++    double m_in[16], eye_in[3]; int cam_have;   /* from the port, under s_fg_lock */
++    struct { double m[16], eye[3]; int valid; } cur, prev, prev2;
++    u32 cur_depth;
++    u32 frames_said;
++} s_fg = { .on = -1, .vpconst = -1 };
++
++static int eng_fg_on(void)
++{
++    if (__builtin_expect(s_fg.on < 0, 0)) {
++        const char* e = getenv("PS3_FRAMEGEN");
++        s_fg.on = e && atoi(e) > 0;
++        e = getenv("PS3_FRAMEGEN_VPCONST");
++        s_fg.vpconst = e && *e ? atoi(e) : -1;
++        if (s_fg.vpconst > (int)RSX_DSP_NUM_CONSTANTS - 4) s_fg.vpconst = -1;
++        e = getenv("PS3_FRAMEGEN_VPCONST_ROWVEC");
++        s_fg.rowvec = e && e[0] == '1';
++        e = getenv("PS3_FRAMEGEN_STATIC_BELOW");
++        s_fg.static_below = e ? (float)atof(e) : 0.0f;
++        e = getenv("PS3_FRAMEGEN_HUD_AFTER");
++        while (e && *e && s_fg.hud_n < 8) {
++            char* end = NULL;
++            const u64 v = strtoull(e, &end, 16);
++            if (end == e) break;
++            s_fg.hud_fp[s_fg.hud_n++] = v;
++            e = *end == ',' ? end + 1 : end;
++        }
++    }
++    return s_fg.on && g.be && g.be->framegen_frame && g.be->framegen_scene && g.be->framegen_depth;
++}
++
++static void eng_m4_mul(const double* a, const double* b, double* o)
++{
++    double t[16];
++    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) {
++        double v = 0; for (int k = 0; k < 4; k++) v += a[r * 4 + k] * b[k * 4 + c];
++        t[r * 4 + c] = v; }
++    memcpy(o, t, sizeof t);
++}
++static int eng_m4_inv(const double* m, double* o)
++{
++    double a[4][8];
++    for (int r = 0; r < 4; r++) for (int c = 0; c < 8; c++)
++        a[r][c] = c < 4 ? m[r * 4 + c] : (c - 4 == r ? 1.0 : 0.0);
++    for (int i = 0; i < 4; i++) {
++        int p = i;
++        for (int r = i + 1; r < 4; r++) if (fabs(a[r][i]) > fabs(a[p][i])) p = r;
++        if (fabs(a[p][i]) < 1e-300) return 0;
++        if (p != i) for (int c = 0; c < 8; c++) { const double t = a[i][c]; a[i][c] = a[p][c]; a[p][c] = t; }
++        const double d = 1.0 / a[i][i];
++        for (int c = 0; c < 8; c++) a[i][c] *= d;
++        for (int r = 0; r < 4; r++) if (r != i) {
++            const double f = a[r][i];
++            if (f != 0.0) for (int c = 0; c < 8; c++) a[r][c] -= f * a[i][c]; }
++    }
++    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) o[r * 4 + c] = a[r][c + 4];
++    return 1;
++}
++/* The camera-relative position of a pixel: (u, v, z, 1) . M, divided. */
++static void eng_fg_point(const double* m, double u, double v, double z, double* p)
++{
++    double h[4];
++    for (int c = 0; c < 4; c++) h[c] = u * m[c] + v * m[4 + c] + z * m[8 + c] + m[12 + c];
++    const double w = fabs(h[3]) > 1e-300 ? h[3] : 1e-300;
++    p[0] = h[0] / w; p[1] = h[1] / w; p[2] = h[2] / w;
++}
++/* cur -> old: M_cur . T(eye_cur - eye_old) . inverse(M_old). 0 when the two
++ * cameras are not one camera a frame apart (a cut, tested below). */
++static int eng_fg_reproj(const double* mc, const double* ec, const double* mo, const double* eo, float* out)
++{
++    double inv[16], t[16], r[16];
++    if (!eng_m4_inv(mo, inv)) return 0;
++    memset(t, 0, sizeof t); t[0] = t[5] = t[10] = t[15] = 1.0;
++    for (int k = 0; k < 3; k++) t[12 + k] = ec[k] - eo[k];
++    eng_m4_mul(mc, t, r);
++    eng_m4_mul(r, inv, r);
++    /* A cut: the centre ray turned by more than 60 degrees, or the eye
++     * moved further than the centre of the near plane is far times 1000. */
++    double a[3], b[3], la = 0, lb = 0, dot = 0, d2 = 0;
++    eng_fg_point(mc, 0.5, 0.5, 0.0, a); eng_fg_point(mo, 0.5, 0.5, 0.0, b);
++    for (int k = 0; k < 3; k++) { la += a[k] * a[k]; lb += b[k] * b[k]; dot += a[k] * b[k]; d2 += t[12 + k] * t[12 + k]; }
++    if (!(la > 0) || !(lb > 0)) return 0;
++    if (dot < 0.5 * sqrt(la * lb)) return 0;
++    if (d2 > la * 1.0e6) return 0;
++    for (int i = 0; i < 16; i++) { if (!isfinite(r[i])) return 0; out[i] = (float)r[i]; }
++    return 1;
++}
++
++void rsx_draw_engine_framegen_camera(const float* m, double x, double y, double z)
++{
++    if (!m) return;
++    pthread_mutex_lock(&s_fg_lock);
++    for (int i = 0; i < 16; i++) s_fg.m_in[i] = (double)m[i];
++    s_fg.eye_in[0] = x; s_fg.eye_in[1] = y; s_fg.eye_in[2] = z; s_fg.cam_have = 1;
++    pthread_mutex_unlock(&s_fg_lock);
++}
++
++static void eng_fg_new_frame(void)
++{
++    if (g.frames == s_fg.frame) return;
++    s_fg.frame = g.frames; s_fg.after = 0; s_fg.scene_taken = 0; s_fg.n_votes = 0;
++}
++
++/* PS3_FRAMEGEN_VPCONST: the frame's most common world view-projection
++ * becomes its camera (M and the eye), and the depth its draws used is copied
++ * here, at this point of the stream. 0 when the frame had none. */
++static int eng_fg_take_voted(void)
++{
++    u32 best = ENG_INVALID;
++    for (u32 i = 0; i < s_fg.n_votes; i++)
++        if (best == ENG_INVALID || s_fg.vote[i].n > s_fg.vote[best].n) best = i;
++    if (best == ENG_INVALID) return 0;
++    const __typeof__(s_fg.vote[0])* v = &s_fg.vote[best];
++    if (v->zslot >= g.n_zdepths || !g.zdepths[v->zslot].handle) return 0;
++    /* A = the clip matrix, column-vector form: clip_i = A[i] . (P, 1). */
++    double a[16], ia[16], iat[16], n[16], m[16];
++    for (int i = 0; i < 16; i++) a[i] = (double)v->c[i];
++    if (!eng_m4_inv(a, ia)) return 0;
++    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) iat[r * 4 + c] = ia[c * 4 + r];
++    /* (u, v, z, 1) -> NDC through the draws' viewport: window = t + s * ndc,
++     * window x = u * the viewport's extent. */
++    memset(n, 0, sizeof n);
++    n[0]  = v->vw / v->sx;  n[5] = v->vh / v->sy;  n[10] = 1.0 / v->sz;
++    n[12] = -v->tx / v->sx; n[13] = -v->ty / v->sy; n[14] = -v->tz / v->sz; n[15] = 1.0;
++    eng_m4_mul(n, iat, m);                     /* pixel -> world, homogeneous */
++    /* The eye: the point clip space sends to w = 0 at x = y = 0 (column 2 of A^-1). */
++    double eh[4];
++    for (int r = 0; r < 4; r++) eh[r] = ia[r * 4 + 2];
++    if (fabs(eh[3]) < 1e-12) return 0;         /* orthographic: no eye */
++    double eye[3] = { eh[0] / eh[3], eh[1] / eh[3], eh[2] / eh[3] };
++    /* Camera-relative: P - eye * w. */
++    double t[16];
++    memset(t, 0, sizeof t); t[0] = t[5] = t[10] = t[15] = 1.0;
++    for (int k = 0; k < 3; k++) t[12 + k] = -eye[k];
++    eng_m4_mul(m, t, m);
++    const u32 d = g.be->framegen_depth(g.be->user, g.zdepths[v->zslot].handle, v->zw, v->zh);
++    if (!d) return 0;
++    memcpy(s_fg.cur.m, m, sizeof m);
++    memcpy(s_fg.cur.eye, eye, sizeof eye);
++    s_fg.cur.valid = 1;
++    s_fg.cur_depth = d;
++    s_fg.cur_reversed = v->sz < 0.0f;
++    return 1;
++}
++
++/* The port's camera (rsx_draw_engine_framegen_camera), with the
++ * display-sized depth buffer written last. */
++static int eng_fg_take_port(void)
++{
++    pthread_mutex_lock(&s_fg_lock);
++    const int have = s_fg.cam_have;
++    s_fg.cam_have = 0;
++    if (have) { memcpy(s_fg.cur.m, s_fg.m_in, sizeof s_fg.cur.m); memcpy(s_fg.cur.eye, s_fg.eye_in, sizeof s_fg.cur.eye); }
++    pthread_mutex_unlock(&s_fg_lock);
++    if (!have) return 0;
++    u32 best = ENG_INVALID;
++    for (u32 i = 0; i < g.n_zdepths; i++) {
++        const eng_zdepth* z = &g.zdepths[i];
++        if (!z->handle || z->w != g.width || z->h != g.height) continue;
++        if (best == ENG_INVALID || z->last_use > g.zdepths[best].last_use) best = i;
++    }
++    if (best == ENG_INVALID) return 0;
++    const u32 d = g.be->framegen_depth(g.be->user, g.zdepths[best].handle, g.width, g.height);
++    if (!d) return 0;
++    s_fg.cur.valid = 1;
++    s_fg.cur_depth = d;
++    return 1;
++}
++
++static void eng_fg_take(void)
++{
++    if (s_fg.cur.valid) return;
++    if (s_fg.vpconst >= 0) eng_fg_take_voted();
++    else eng_fg_take_port();
++}
++
++/* Every guest draw, before it is recorded. */
++static void eng_fg_draw(u32 target, u32 zslot, const rsx_dsp_surface* sf, const rsx_dsp_viewport* vp, u64 fp_hash)
++{
++    if (!eng_fg_on() || target >= g.n_surfaces) return;
++    eng_fg_new_frame();
++    const eng_surface* s = &g.surfaces[target];
++    const int display = s->w == g.width && s->h == g.height;
++    if (display && s_fg.hud_n) {
++        int composite = 0;
++        for (int k = 0; k < s_fg.hud_n; k++) if (fp_hash && fp_hash == s_fg.hud_fp[k]) composite = 1;
++        if (composite) { s_fg.after = 1; return; }
++        if (s_fg.after && !s_fg.scene_taken) {
++            eng_fg_take();
++            g.be->framegen_scene(g.be->user, s->handle);
++            s_fg.scene_taken = 1;
++            s_fg.scene_surface = s->handle;
++            return;
++        }
++    }
++    /* PS3_FRAMEGEN_LOG_CONSTS=<seconds>: from then on, the first twelve
++     * vertex constants and the viewport of 40 draws into the display-sized
++     * target, to find where a title keeps its view-projection. */
++    { static double at = -2.0, t0; static int left = 12;
++      if (at == -2.0) { const char* e = getenv("PS3_FRAMEGEN_LOG_CONSTS"); at = e && *e ? atof(e) : -1.0; }
++      if (at >= 0.0 && left > 0) {
++          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
++          const double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
++          if (t0 == 0.0) t0 = now;
++          static u32 nth; if (now - t0 >= at && !display && s->w > 1728 && zslot != ENG_INVALID && (nth++ % 37u) == 0 && left-- > 0) {
++              fprintf(stderr, "[fg consts] rt %ux%u z %d fp %016llx view %u %u %u %u scale %g %g %g trans %g %g %g\n",
++                      s->w, s->h, zslot != ENG_INVALID ? (int)zslot : -1, (unsigned long long)fp_hash,
++                      vp->x, vp->y, vp->w, vp->h, vp->scale[0], vp->scale[1], vp->scale[2],
++                      vp->translate[0], vp->translate[1], vp->translate[2]);
++              for (int r = 0; r < 12; r++) {
++                  float c[4]; memcpy(c, g.rsx.constants[r], 16);
++                  fprintf(stderr, "[fg consts]   c%-2d %12.5f %12.5f %12.5f %12.5f\n", r, c[0], c[1], c[2], c[3]);
++              }
++          }
++      } }
++    if (s_fg.vpconst < 0 || s_fg.after || zslot == ENG_INVALID) return;
++    /* The whole depth range, either way round: 0 near .. 1 far, or reversed. */
++    const int fwd = vp->scale[2] == 1.0f && vp->translate[2] == 0.0f;
++    const int rev = vp->scale[2] == -1.0f && vp->translate[2] == 1.0f;
++    if ((!fwd && !rev) || !vp->scale[0] || !vp->scale[1]) return;
++    float c[16];
++    for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) {
++        u32 b = g.rsx.constants[s_fg.vpconst + r][k];
++        memcpy(s_fg.rowvec ? &c[k * 4 + r] : &c[r * 4 + k], &b, 4);
++    }
++    if (fabsf(c[12]) + fabsf(c[13]) + fabsf(c[14]) < 1e-6f) return;   /* orthographic */
++    for (int i = 0; i < 16; i++) if (!isfinite(c[i])) return;
++    for (u32 i = 0; i < s_fg.n_votes; i++) {
++        if (s_fg.vote[i].zslot == zslot && !memcmp(s_fg.vote[i].c, c, sizeof c)) { s_fg.vote[i].n++; return; }
++    }
++    if (s_fg.n_votes >= ENG_FG_VOTES) return;
++    __typeof__(s_fg.vote[0])* v = &s_fg.vote[s_fg.n_votes++];
++    memcpy(v->c, c, sizeof c);
++    v->zslot = zslot; v->zw = sf->clip_w; v->zh = sf->clip_h; v->n = 1;
++    v->vw = (float)(vp->x + vp->w); v->vh = (float)(vp->y + vp->h);
++    v->sx = vp->scale[0]; v->sy = vp->scale[1]; v->sz = vp->scale[2];
++    v->tx = vp->translate[0]; v->ty = vp->translate[1]; v->tz = vp->translate[2];
++}
++
++/* Before a present: hand the backend the frame's depth and motion, or say
++ * that it has none. */
++static void eng_fg_present(u32 target)
++{
++    if (!g.be || !g.be->framegen_frame) return;
++    if (!eng_fg_on()) { s_fg.cur.valid = s_fg.prev.valid = s_fg.prev2.valid = 0; return; }
++    eng_fg_new_frame();
++    rsx_framegen_frame f;
++    memset(&f, 0, sizeof f);
++    const eng_surface* sf = target < g.n_surfaces ? &g.surfaces[target] : NULL;
++    if (sf && g.guest_draws) {
++        f.has_hud = s_fg.scene_taken && s_fg.scene_surface == sf->handle;
++        if (!s_fg.scene_taken) {
++            /* No overlay this frame: the picture about to be presented is the scene. */
++            eng_fg_take();
++            if (s_fg.cur.valid) g.be->framegen_scene(g.be->user, sf->handle);
++        }
++    }
++    if (sf && s_fg.cur.valid && s_fg.cur_depth && (s_fg.scene_taken ? f.has_hud : 1)) {
++        f.depth = s_fg.cur_depth;
++        f.static_below = s_fg.static_below;
++        f.have_prev  = s_fg.prev.valid &&
++                       eng_fg_reproj(s_fg.cur.m, s_fg.cur.eye, s_fg.prev.m, s_fg.prev.eye, f.reproj);
++        f.have_prev2 = f.have_prev && s_fg.prev2.valid &&
++                       eng_fg_reproj(s_fg.cur.m, s_fg.cur.eye, s_fg.prev2.m, s_fg.prev2.eye, f.reproj2);
++        for (int i = 0; i < 16; i++) f.m[i] = (float)s_fg.cur.m[i];
++        for (int k = 0; k < 3; k++) {
++            f.eye_step[k]  = s_fg.prev.valid  ? (float)(s_fg.cur.eye[k] - s_fg.prev.eye[k])  : 0.0f;
++            f.eye_step2[k] = s_fg.prev2.valid ? (float)(s_fg.cur.eye[k] - s_fg.prev2.eye[k]) : 0.0f; }
++        double c[3], top[3], bot[3], fa[3], lt = 0, lb = 0, dot = 0, n2 = 0, f2 = 0;
++        eng_fg_point(s_fg.cur.m, 0.5, 0.5, 0.0, c); eng_fg_point(s_fg.cur.m, 0.5, 0.5, 1.0, fa);
++        eng_fg_point(s_fg.cur.m, 0.5, 0.0, 0.0, top); eng_fg_point(s_fg.cur.m, 0.5, 1.0, 0.0, bot);
++        for (int k = 0; k < 3; k++) { n2 += c[k] * c[k]; f2 += fa[k] * fa[k];
++            lt += top[k] * top[k]; lb += bot[k] * bot[k]; dot += top[k] * bot[k]; }
++        f.depth_reversed = s_fg.vpconst >= 0 && s_fg.cur_reversed;
++        if (f.depth_reversed) { const double t = n2; n2 = f2; f2 = t; }   /* depth 1 is the near plane */
++        f.near_ = (float)sqrt(n2);
++        f.far_  = (float)fmin(sqrt(f2), 1.0e7);
++        f.fovy_deg = (lt > 0 && lb > 0) ? (float)(acos(fmax(-1.0, fmin(1.0, dot / sqrt(lt * lb)))) * 57.29577951308232) : 60.0f;
++        f.aspect = sf->h ? (float)sf->w / (float)sf->h : 16.0f / 9.0f;
++        if (!(f.near_ > 0) || !(f.far_ > f.near_) || !(f.fovy_deg > 1.0f)) f.depth = 0;
++        if (f.depth && s_fg.frames_said < 1) {
++            s_fg.frames_said++;
++            fprintf(stderr, "[rsx framegen] camera: eye %.3f %.3f %.3f near %.4f far %.1f fovy %.2f aspect %.3f hud %u\n",
++                    s_fg.cur.eye[0], s_fg.cur.eye[1], s_fg.cur.eye[2], f.near_, f.far_, f.fovy_deg, f.aspect, f.has_hud);
++        }
++    }
++    g.be->framegen_frame(g.be->user, &f);
++    if (f.depth) { s_fg.prev2 = s_fg.prev; s_fg.prev = s_fg.cur; }
++    else s_fg.prev.valid = s_fg.prev2.valid = 0;
++    s_fg.cur.valid = 0;
++    s_fg.cur_depth = 0;
  }
  
  /* ---- sink ---------------------------------------------------------------- */
-@@ -3122,6 +3675,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3122,6 +4017,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
          return;
      }
      if (s_pd.draws_log) {
@@ -7248,7 +7590,7 @@ index 19548e0a..13c287be 100644
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
                  " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
                  rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
-@@ -3141,6 +3697,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3141,6 +4039,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
              fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u", u, t.location, t.offset,
                      t.format & 0xFFu, t.width, t.height);
          }
@@ -7282,7 +7624,15 @@ index 19548e0a..13c287be 100644
          fprintf(s_pd.draws_log, "\n");
      }
      if (s_pd.draws++) return;
-@@ -3370,12 +3953,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3344,6 +4269,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
+                                           n_targets, &pipeline_is_fixed, &tex_used,
+                                           &fp_hash);
+     if (!pipeline) return;
++    eng_fg_draw(target, zslot, &sf, &vp, fp_hash);   /* PS3_FRAMEGEN: the frame's camera and its 3D/HUD boundary */
+     if (fp_hash && eng_debug_fp(fp_hash, pipeline)) return;
+ 
+     /* Textures before any pipeline or target binding: a cache refresh can
+@@ -3370,12 +4296,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
      const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
                                                      vsamplers);
  
@@ -7314,7 +7664,7 @@ index 19548e0a..13c287be 100644
      }
  
      /* The transform constant block, then the viewport epilogue the vertex
-@@ -3487,8 +4083,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3487,8 +4426,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
      }
  
      const u32 uploaded = indexed ? dc.n_verts : n_draw;
@@ -7325,15 +7675,18 @@ index 19548e0a..13c287be 100644
      /* Counted only when the draw ran the guest's OWN programs, which is what
       * the test hook means: a draw through the built-in pair is a draw, not
       * evidence that the decompile-translate-compile path worked. */
-@@ -3641,6 +4237,7 @@ static void eng_present(u32 buffer_id)
+@@ -3639,8 +4578,10 @@ static void eng_present(u32 buffer_id)
+     }
+     pd_present(target);
      g.last_present_surface = target;
++    eng_fg_present(target);                          /* PS3_FRAMEGEN */
      g.be->present(g.be->user, g.surfaces[target].handle);
      g.frames++;
 +    vc_frame();
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
  }
-@@ -3738,6 +4335,7 @@ void rsx_draw_engine_shutdown(void)
+@@ -3738,6 +4679,7 @@ void rsx_draw_engine_shutdown(void)
      if (g.ready && g.be->shutdown) g.be->shutdown(g.be->user);
  
      rsx_draw_engine_set_guest_memory(NULL, NULL);
@@ -7341,7 +7694,7 @@ index 19548e0a..13c287be 100644
      free(dc.refs); free(dc.cuts); free(dc.verts); free(dc.immediate);
      rsx_vertex_remap_destroy(&dc.ref_remap);
      memset(&dc, 0, sizeof dc);
-@@ -3773,6 +4371,15 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -3773,6 +4715,15 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
      d->valid = width && height;
  }
  
@@ -7358,10 +7711,71 @@ index 19548e0a..13c287be 100644
  {
      if (g.ready && g.be->submit_and_wait)
 diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
-index 097692ce..92e17d1c 100644
+index 097692ce..b208f491 100644
 --- a/libs/video/rsx_draw_engine.h
 +++ b/libs/video/rsx_draw_engine.h
-@@ -337,6 +337,10 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -124,6 +124,7 @@ typedef struct rsx_be_render_state {
+ /* ---- the backend interface ---------------------------------------------- */
+ 
+ #define RSX_BE_HAS_COLOR_SNAPSHOT 1
++struct rsx_framegen_frame;   /* PS3_FRAMEGEN, below */
+ typedef struct rsx_draw_backend {
+     void* user;
+ 
+@@ -300,8 +301,52 @@ typedef struct rsx_draw_backend {
+                                      float depth_value, u8 stencil,
+                                      u32 x, u32 y, u32 w, u32 h);
+ 
++    /* Optional. Frame generation (PS3_FRAMEGEN, see rsx_framegen_frame).
++     * framegen_scene: `surface` as it stands at this point of the stream is
++     * the frame's 3D picture -- everything recorded after it into that
++     * surface is the title's 2D overlay (its HUD), which must not be
++     * interpolated. Recorded in stream order, at most once a frame.
++     * framegen_depth: an R32F copy of the top-left w x h of depth target
++     * `depth` as it stands at this point of the stream (the backend owns it,
++     * good until the frame after next). framegen_frame: called before every
++     * present; what the frame about to be presented is. */
++    void (*framegen_scene)(void* user, u32 surface);
++    u32  (*framegen_depth)(void* user, u32 depth, u32 w, u32 h);
++    void (*framegen_frame)(void* user, const struct rsx_framegen_frame* frame);
+ } rsx_draw_backend;
+ 
++/* PS3_FRAMEGEN: what the engine knows about the frame it is about to present.
++ * A title never wrote motion vectors, so the backend derives them from the
++ * depth buffer and the camera: `reproj` takes a pixel of this frame,
++ * (u, v, z, 1) with u, v in 0..1 from the top-left corner and z the depth
++ * buffer's 0..1, as a row vector, to the same world point's homogeneous
++ * (u, v, z, w) in the previous frame (`reproj2`: the frame before that, for
++ * the offline test). u, v span the depth copy and the colour alike (the
++ * title stretches one over the other). A frame with no camera (a menu, a
++ * movie) has depth 0 and is presented as it is. */
++typedef struct rsx_framegen_frame {
++    u32   depth;            /* R32F copy of the frame's depth (0 near .. 1 far), 0: none */
++    u32   has_hud;          /* framegen_scene was called before the frame's own end */
++    u32   have_prev, have_prev2;   /* reproj / reproj2 are valid (no camera cut since) */
++    float reproj[16], reproj2[16];
++    float near_, far_;      /* the camera's planes, in the title's units */
++    float fovy_deg, aspect;
++    float static_below;     /* depth under this moves with the camera (a first-person weapon): no motion */
++    u32   depth_reversed;   /* the depth copy holds 1 near .. 0 far (a viewport of scale -1, translate 1) */
++    /* For the offline test's dump only: the frame's own matrix and how far
++     * the eye moved since the previous frame and the one before. */
++    float m[16], eye_step[3], eye_step2[3];
++} rsx_framegen_frame;
++
++/* PS3_FRAMEGEN: the camera of the frame the title is drawing, from the port
++ * (when the engine cannot take it from the vertex constants itself,
++ * PS3_FRAMEGEN_VPCONST). `m` is 16 floats, rows r0..r3: h = u*r0 + v*r1 +
++ * z*r2 + r3 takes a pixel (u, v in 0..1 from the top-left corner, z the depth
++ * buffer's 0..1) to its position relative to the camera in world axes,
++ * h.xyz / h.w. x, y, z is the camera's world position in the same units.
++ * Good for one frame. Any thread. */
++void rsx_draw_engine_framegen_camera(const float* m, double x, double y, double z);
++
+ /* ---- the engine --------------------------------------------------------- */
+ 
+ /* Register the backend the engine drives. Passing NULL unregisters it. */
+@@ -337,6 +382,10 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
  /* The guest's SET_REFERENCE sync point: submit and wait, so a title spinning
   * on its fence sees the GPU catch up. */
  void rsx_draw_engine_flush(void);
@@ -7471,7 +7885,7 @@ index b6bf0704..3a205306 100644
   * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
   * half float and X32/W32Z32Y32X32 use a 32-bit float. */
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index 0ba88a8c..55cfd503 100644
+index 0ba88a8c..e0b9b9cc 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,8 +52,44 @@
@@ -8920,7 +9334,27 @@ index 0ba88a8c..55cfd503 100644
      [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
      [e endEncoding];
  }
-@@ -4479,6 +5533,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4470,15 +5524,27 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+  * in-flight semaphore instead, the same bound the vtable path uses, because
+  * waiting on every frame is the one pattern where a driver cannot hide its
+  * encoding work. */
++/* What rsx_metal_framegen.h expects of the backend it came from. */
++static int eng_rec_room(void)
++{
++    if (s_eng_rec_count >= ENG_MAX_RECORDS) { s_eng_dropped++; return 0; }
++    return 1;
++}
++static const u32 s_eng_sharpen_bits = 0;   /* sharpening is never left to a host window here */
++#include "rsx_metal_framegen.h"   /* PS3_FRAMEGEN: MetalFX frame interpolation */
++static FgFrame* s_fg_last;                 /* the frame the last present carried (PS3_FRAMEGEN_TEST) */
+ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+ {
+     s_eng_checked_completed = 0;
++    FgFrame* fgj = nil;                    /* PS3_FRAMEGEN: this present's frame */
++    if (present_dst) { fgj = s_fg.pending; s_fg.pending = nil; s_fg_last = fgj; }
+     @autoreleasepool {
+         id<CAMetalDrawable> drawable = nil;
+         id<MTLTexture> dst = nil;
          int host_slot = -1;
          const u32 host_gen = s_host_gen;
          const int windowed_present = (present_dst && !s_headless);
@@ -8928,7 +9362,23 @@ index 0ba88a8c..55cfd503 100644
          { const uint64_t w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
            if (windowed_present) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
            if (w0 && windowed_present) { const uint64_t w1 = ps3_ft_now();
-@@ -4511,6 +5566,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4487,6 +5553,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+             if (s_headless) {
+                 dst = s_offscreen;
+             } else if (s_host) {
++                fg_pacer_flush();   /* PS3_FRAMEGEN: the previous frame's real picture goes first */
+                 host_slot = host_acquire();
+                 if (host_slot < 0) {       /* every surface busy; skip */
+                     dispatch_semaphore_signal(s_inflight);
+@@ -4502,6 +5569,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+                     s_layer.drawableSize = CGSizeMake((CGFloat)ww, (CGFloat)wh);
+                     fprintf(stderr, "[RSX metal] drawable %ux%u (window)\n", ww, wh);
+                 }
++                fg_pacer_flush();   /* PS3_FRAMEGEN: the previous frame's real picture goes first */
+                 drawable = [s_layer nextDrawable];
+                 if (!drawable) {           /* compositor is busy; skip */
+                     dispatch_semaphore_signal(s_inflight);
+@@ -4511,6 +5579,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }
          }
  
@@ -8936,18 +9386,46 @@ index 0ba88a8c..55cfd503 100644
          id<MTLBuffer> stage = s_eng_stage_used ? s_eng_stage_buf : nil;
          id<MTLCommandBuffer> cb = [s_queue commandBuffer];
          if (!cb || (s_eng_stage_used && !stage)) {
-@@ -4523,6 +5579,10 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4522,7 +5591,28 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+         const uint64_t ft_e0 = PS3_FT_ON() ? ps3_ft_now() : 0;
          const u32 ft_nrec = s_eng_rec_count;
          eng_encode_records(cb, stage);
-         if (present_dst && dst) eng_blit_to_display(cb, present_dst, dst);
-+        /* The in-game menu / HUD over the finished picture (ps3_overlay.mm). */
-+        if (present_dst && dst && __builtin_expect(g_ps3_overlay_active, 0))
+-        if (present_dst && dst) eng_blit_to_display(cb, present_dst, dst);
++        /* PS3_FRAMEGEN: the picture between the previous frame and this one
++         * goes to the drawable now; the frame itself goes through the same
++         * present chain into a private target that the pacer shows half a
++         * frame later. Headless the interpolation is encoded (its cost is in
++         * the frame) and the offscreen target gets the frame, as always. */
++        id<MTLTexture> fg_real = nil;
++        if (present_dst && dst) {
++            id<MTLTexture> fg_pic = fgj ? fg_encode(cb, fgj, present_dst) : nil;
++            if (fg_pic && (drawable || host_slot >= 0) && (fg_real = fg_real_target(dst)) != nil) {
++                eng_blit_to_display(cb, fg_pic, dst);
++                eng_blit_to_display(cb, present_dst, fg_real);
++            } else {
++                eng_blit_to_display(cb, present_dst, dst);
++            }
++        }
++        /* The in-game menu / HUD over the finished picture (ps3_overlay.mm),
++         * and over the frame generation's real frame as well. */
++        if (present_dst && dst && __builtin_expect(g_ps3_overlay_active, 0)) {
 +            ps3_overlay_render((__bridge void*)cb, (__bridge void*)dst);
++            if (fg_real) ps3_overlay_render((__bridge void*)cb, (__bridge void*)fg_real);
++        }
 +        if (present_dst) present_times_add(pt_e0 - pt_w0, mtl_now_ns() - pt_e0);
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
          if (ft_e0) ps3_ft_span(PS3_FT_GPU_ENCODE, 0, present_dst ? 1u : 0u, ft_nrec, ft_e0, ps3_ft_now());
          if (windowed_present) {
-@@ -4549,6 +5609,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4535,6 +5625,8 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+             }];
+             eng_stage_hand_off(cb, stage);
+             [cb commit];
++            if (fg_real) fg_pacer_schedule(fg_real, 0.5f * (fgj->dt < 0.1f ? fgj->dt : 0.1f));
++            if (fgj) fg_report();
+         } else {
+             const uint64_t ft_w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
+             eng_stage_hand_off(cb, stage);
+@@ -4549,6 +5641,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
                      ps3_ft_span(PS3_FT_GPU_EXEC, s_ft_passes, s_ft_resolves | (s_ft_copies << 16),
                                  present_dst ? 1u : 0u, w1 - (uint64_t)(gpu_s * 1e9), w1);
              }
@@ -8963,7 +9441,7 @@ index 0ba88a8c..55cfd503 100644
              s_eng_checked_completed = [cb status] == MTLCommandBufferStatusCompleted &&
                                        ![cb error] && !s_eng_dropped && !s_eng_encoding_failed;
              if (!s_eng_checked_completed) s_eng_encoding_failed = 1;
-@@ -4576,7 +5645,50 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4576,7 +5677,50 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
  
  /* Opt-in readback of the game surface, useful on a locked Mac or in CI.
   * Headless submits have completed; windowed captures fence the same queue. */
@@ -9015,7 +9493,7 @@ index 0ba88a8c..55cfd503 100644
  {
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
-@@ -4595,6 +5707,17 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -4595,6 +5739,17 @@ static void eng_dump_frame(id<MTLTexture> src)
      }
      [src getBytes:rgba bytesPerRow:w * 4
        fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
@@ -9033,11 +9511,14 @@ index 0ba88a8c..55cfd503 100644
      FILE* f = fopen(path, "wb");
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
-@@ -4619,7 +5742,16 @@ static void eng_present(void* user, u32 surface)
+@@ -4618,8 +5773,19 @@ static void eng_present(void* user, u32 surface)
+     rsx_metal_backend_note_guest_frame();
      id<MTLTexture> src = eng_obj(surface);
      if (!src) { eng_encode_and_commit(nil); return; }
++    s_fg_last = nil;
      eng_encode_and_commit(src);
 -    eng_dump_frame(src);
++    if (s_fg_last) { if (s_headless) fg_test_step(s_fg_last, src); s_fg_last = nil; }
 +    /* Headless with the in-game menu asked for (a test): the dump reads the
 +     * composed target -- the present pass and the menu over it. */
 +    const int composed = s_headless && s_offscreen && ps3_overlay_composes_headless();
@@ -9051,7 +9532,7 @@ index 0ba88a8c..55cfd503 100644
  }
  
  static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
-@@ -4628,6 +5760,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -4628,6 +5794,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
      (void)user;
      id<MTLTexture> t = eng_obj(surface);
      if (!t || !out || !out_pitch || !w || !h) return;
@@ -9073,7 +9554,7 @@ index 0ba88a8c..55cfd503 100644
      if (x + w > [t width] || y + h > [t height]) return;
      const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
      [t getBytes:out bytesPerRow:out_pitch
-@@ -4639,8 +5786,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -4639,8 +5820,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
   * requested rectangle to CPU-coherent shared storage. Resolving only the ROI
   * would rescale the source and change its coordinates. Never expose bytes
   * until both the resolve and the copy have completed successfully. */
@@ -9103,7 +9584,7 @@ index 0ba88a8c..55cfd503 100644
  {
      id<MTLTexture> src = eng_obj(depth);
      if (!s_dev || !s_queue || !src || !out || !w || !h ||
-@@ -4663,8 +5831,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -4663,8 +5865,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
                                                       options:MTLResourceStorageModeShared];
          id<MTLBuffer> staging = s_eng_depth_staging;
          if (!staging || ![staging contents]) return -1;
@@ -9113,7 +9594,17 @@ index 0ba88a8c..55cfd503 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -4742,6 +5909,10 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4712,6 +5913,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+     .color_snapshot       = eng_color_snapshot,
+     .depth_as_color       = eng_depth_as_color,
+     .pipeline_create      = eng_pipeline_create,
++    .framegen_scene       = eng_framegen_scene,
++    .framegen_depth       = eng_framegen_depth,
++    .framegen_frame       = eng_framegen_frame,
+     .pipeline_release     = eng_pipeline_release,
+     .bind_targets         = eng_bind_targets,
+     .bind_pipeline        = eng_bind_pipeline,
+@@ -4742,6 +5946,10 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
          s_headless = (hl && *hl && *hl != '0');
@@ -9124,7 +9615,7 @@ index 0ba88a8c..55cfd503 100644
  
          s_dev = MTLCreateSystemDefaultDevice();
          if (!s_dev) {
-@@ -4828,6 +5999,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4828,6 +6036,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          } else {
              rsx_set_backend(&s_backend_vtable);
          }
@@ -9152,7 +9643,7 @@ index 0ba88a8c..55cfd503 100644
          fprintf(stderr, "[RSX metal] %s on %s (%ux%u), guest shaders %s, %s path\n",
                  s_headless ? "headless" : s_host ? "host-surface" : "windowed",
                  [[s_dev name] UTF8String], s_width, s_height,
-@@ -4872,6 +6064,7 @@ void rsx_metal_backend_shutdown(void)
+@@ -4872,6 +6101,7 @@ void rsx_metal_backend_shutdown(void)
          free(s_verts); s_verts = NULL;
          free(s_cb); s_cb = NULL; s_cb_used = s_cb_cap = 0;
          free(s_tex_staging); s_tex_staging = NULL; s_tex_staging_cap = 0;
@@ -9160,7 +9651,7 @@ index 0ba88a8c..55cfd503 100644
          s_vert_count = s_rec_count = 0;
          s_guest_draws = s_last_guest_draws = 0;
          clear_caches();
-@@ -4885,14 +6078,25 @@ void rsx_metal_backend_shutdown(void)
+@@ -4885,14 +6115,25 @@ void rsx_metal_backend_shutdown(void)
          s_depth     = nil;
          s_queue     = nil;
          s_dev       = nil;
@@ -9186,7 +9677,7 @@ index 0ba88a8c..55cfd503 100644
      @autoreleasepool {
          for (;;) {
              NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-@@ -4913,13 +6117,26 @@ static int pump_messages_impl(void)
+@@ -4913,13 +6154,26 @@ static int pump_messages_impl(void)
                  }
                  continue;
              }
@@ -9216,7 +9707,7 @@ index 0ba88a8c..55cfd503 100644
          if (s_window) {
              NSView* v = [s_window contentView];
              const NSSize px = [v convertSizeToBacking:[v bounds].size];
-@@ -5049,6 +6266,10 @@ void rsx_metal_backend_present(void)
+@@ -5049,6 +6303,10 @@ void rsx_metal_backend_present(void)
          }
          if (enc) [enc endEncoding];
  
@@ -9227,7 +9718,7 @@ index 0ba88a8c..55cfd503 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
  
          if (s_headless) {
-@@ -5108,3 +6329,84 @@ u32 rsx_metal_backend_guest_draws(void)
+@@ -5108,3 +6366,84 @@ u32 rsx_metal_backend_guest_draws(void)
  {
      return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
  }
@@ -9310,6 +9801,793 @@ index 0ba88a8c..55cfd503 100644
 +    });
 +#else
 +    (void)mode;
++#endif
++}
+diff --git a/libs/video/rsx_metal_framegen.h b/libs/video/rsx_metal_framegen.h
+new file mode 100644
+index 00000000..5482e746
+--- /dev/null
++++ b/libs/video/rsx_metal_framegen.h
+@@ -0,0 +1,781 @@
++/*
++ * PS3_FRAMEGEN=1 -- MetalFX frame interpolation for the draw engine's Metal
++ * backend (included by rsx_metal_backend.m; everything here is file-local).
++ * From the inFAMOUS 2 and Resistance 2 ports, fitted to this backend.
++ *
++ * The title renders at its own rate and every frame is presented twice as
++ * two different pictures: first a frame MTLFXFrameInterpolator (macOS 26+)
++ * makes between the previous one and this one, then, half a frame interval
++ * later, the frame itself. Opt-in, off by default. When it cannot run (older
++ * macOS, a GPU without it, a frame with no camera) one line says why and the
++ * present is the old path, untouched.
++ *
++ * What the interpolator is given, all at the guest display surface's size
++ * (so it runs before the present chain: FXAA, sharpening and gamma apply to
++ * the interpolated picture and to the real one alike):
++ *
++ *   colour    the frame's 3D picture: a copy of the display surface taken
++ *             where the title's 2D overlay starts (framegen_scene, the draw
++ *             engine's PS3_FRAMEGEN_HUD_AFTER boundary), or the finished
++ *             surface when the frame has no overlay. Three copies are kept
++ *             (this frame, the previous one, the one before for the test).
++ *   depth     the engine's depth target, copied in the stream where the
++ *             frame's 3D part ends (framegen_depth, R32F at the target's own
++ *             size -- Resistance 2: 2560x704, 2x horizontal samples of a
++ *             1280x704 scene the title stretches to 1280x720) and stretched
++ *             here to the colour's size (fg_mv_fs), 0 near .. 1 far.
++ *   motion    RG16F, made in the same pass: the frame's depth through the
++ *             engine's reprojection matrix gives where each pixel's world
++ *             point was on screen in the previous frame; the texture holds
++ *             previous - current in UV units and motionVectorScale is the
++ *             size in pixels. Depth under PS3_FRAMEGEN_STATIC_BELOW (a
++ *             first-person weapon drawn into a depth slice of its own) moves
++ *             with the camera: zero.
++ *   no scaler colour at the output size, the interpolator works on its own.
++ *
++ * The HUD is put back over the interpolated picture by fg_hud_fs: wherever
++ * the finished frame differs from the 3D picture, the finished frame wins.
++ * PS3_FRAMEGEN_UI=metalfx hands the finished frame to the interpolator as a
++ * composited uiTexture instead.
++ *
++ * Pacing (windowed): the interpolated picture goes to the drawable in the
++ * frame's own command buffer; the frame itself goes through the present chain
++ * a second time into a private texture of the drawable's size, and a pacer
++ * thread copies that to its own drawable half the last measured frame
++ * interval later (at most 50 ms). Under the window host (s_host, how the
++ * launcher plays) the same, with host surfaces for drawables: the pacer
++ * takes a free one and publishes it when its copy completes. A frame that arrives before the previous
++ * one's real picture went out makes it go out at once. Headless there is no
++ * pacing: the interpolation is encoded (its cost is in the frame) and the
++ * real frame is what the offscreen target holds.
++ *
++ * PS3_FRAMEGEN_TEST=<dir> (headless, diagnostic): every other frame is
++ * withheld from a second interpolator, which is asked for the frame between
++ * N and N+2 with motion vectors across both steps; the result is dumped next
++ * to the real N+1 (and N, N+2, the motion, the depth, and the same
++ * interpolation with zero motion vectors) every PS3_FRAMEGEN_TEST_EVERY-th
++ * triple (default 20), at most PS3_FRAMEGEN_TEST_MAX (default 30), from
++ * PS3_FRAMEGEN_TEST_AT seconds after the first presented frame on.
++ * PS3_FRAMEGEN_TEST_SCALES=<s>[,..] (diagnostic, up to 6): the same test
++ * again with the motion scaled by each (the reprojection blended with the
++ * identity), each with an interpolator of its own; 1 should score best.
++ */
++
++#if !TARGET_OS_IPHONE && __has_include(<MetalFX/MetalFX.h>)
++#  import <MetalFX/MetalFX.h>
++#  define FG_HAVE 1
++#else
++#  define FG_HAVE 0
++#endif
++
++static u64 fg_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
++
++@interface FgFrame : NSObject {
++@public
++    id<MTLTexture> scene, prev, prev2, depth;
++    float reproj[16], reproj2[16];
++    int   have_prev, have_prev2, has_hud;
++    float near_, far_, fovy, aspect, dt, static_below;
++    int   reversed;             /* the depth copy is 1 near .. 0 far */
++    float m[16], eye_step[3], eye_step2[3];     /* PS3_FRAMEGEN_TEST's meta file */
++    u32   run;                  /* 1-based count of consecutive frames with a camera */
++}
++@end
++@implementation FgFrame
++@end
++
++static struct {
++    int on;                     /* PS3_FRAMEGEN; -1 unread */
++    int failed;                 /* gave up for good (one log line) */
++    int said;                   /* the "on" line was printed */
++    int ui_metalfx;             /* PS3_FRAMEGEN_UI=metalfx */
++    u32 scene_h[3];             /* the 3D picture ring (engine objects) */
++    u32 depth_h[3];             /* the depth copies (engine objects) */
++    u32 depth_n;
++    u32 n;                      /* frames taken: scene_h[n % 3] is the one being recorded */
++    int scene_recorded;
++    u32 run;
++    u64 last_ns;                /* when the previous frame was handed over */
++    FgFrame* pending;           /* this present's frame (RSX thread) */
++    /* encode side */
++    id<MTLLibrary> lib;
++    id<MTLRenderPipelineState> mv_pso, hud_pso, copy_pso;
++    MTLPixelFormat hud_fmt, copy_fmt;
++    id<MTLTexture> mv, dz, out, hud_out, real[3];
++    u32 real_n;
++    id fi[9];                   /* id<MTLFXFrameInterpolator>: live, test, test with zero motion,
++                                 * PS3_FRAMEGEN_TEST_SCALES' */
++    int fi_ui[9];
++    u32 calls[9];
++    u32 frames, interpolated;   /* for the periodic line */
++    u64 stat_ns;
++    u64 t0_ns;                  /* the first frame handed over (PS3_FRAMEGEN_TEST_AT) */
++} s_fg = { .on = -1 };
++
++static int fg_on(void)
++{
++    if (__builtin_expect(s_fg.on < 0, 0)) {
++        const char* e = getenv("PS3_FRAMEGEN");
++        s_fg.on = e && atoi(e) > 0;
++        e = getenv("PS3_FRAMEGEN_UI");
++        s_fg.ui_metalfx = e && !strcmp(e, "metalfx");
++    }
++    return s_fg.on && !s_fg.failed;
++}
++static void fg_fail(const char* why)
++{
++    if (!s_fg.failed)
++        fprintf(stderr, "[RSX metal] PS3_FRAMEGEN: frame interpolation unavailable (%s); presenting as usual\n", why);
++    s_fg.failed = 1;
++}
++static const char* fg_test_dir(void)
++{
++    static const char* d = (const char*)-1;
++    if (d == (const char*)-1) { d = getenv("PS3_FRAMEGEN_TEST"); if (d && !*d) d = NULL; }
++    return d;
++}
++
++/* ---- the engine's hooks (RSX thread, record time) ------------------------ */
++
++static void eng_framegen_scene(void* user, u32 surface)
++{
++    (void)user;
++    if (!fg_on()) return;
++    id<MTLTexture> src = eng_obj(surface);
++    if (!src) return;
++    id<MTLTexture> have = eng_obj(s_fg.scene_h[0]);
++    if (!have || [have width] != [src width] || [have height] != [src height] ||
++        [have pixelFormat] != [src pixelFormat]) {
++        for (int k = 0; k < 3; k++) {
++            if (s_fg.scene_h[k]) eng_obj_release(NULL, s_fg.scene_h[k]);
++            MTLTextureDescriptor* td =
++                [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:[src pixelFormat]
++                                                                   width:[src width] height:[src height]
++                                                               mipmapped:NO];
++            td.usage       = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
++            td.storageMode = MTLStorageModePrivate;
++            s_fg.scene_h[k] = eng_obj_add_scaled([s_dev newTextureWithDescriptor:td], eng_obj_is_scaled(surface));
++        }
++        s_fg.run = 0;
++        if (!s_fg.scene_h[0] || !s_fg.scene_h[1] || !s_fg.scene_h[2]) { fg_fail("no memory for the colour copies"); return; }
++    }
++    if (!eng_rec_room()) return;
++    EngRecord* r = &s_eng_rec[s_eng_rec_count++];
++    memset(r, 0, sizeof *r);
++    r->kind = ENG_REC_COLOR_SNAPSHOT;     /* the whole target */
++    r->rt[0] = surface;
++    r->resolve_dst = s_fg.scene_h[s_fg.n % 3u];
++    s_fg.scene_recorded = 1;
++}
++
++/* An R32F copy of the top-left w x h of `depth` here in the stream: the
++ * depth resolve the engine's own snapshots use, into a ring of our own. */
++static u32 eng_framegen_depth(void* user, u32 depth, u32 w, u32 h)
++{
++    (void)user;
++    if (!fg_on() || !eng_obj(depth) || !s_eng_helper_lib) return 0;
++    const int scaled = eng_obj_is_scaled(depth);
++    if (scaled) { w = res_px(w); h = res_px(h); }
++    id<MTLTexture> src = eng_obj(depth);
++    if (!w || !h || w > [src width] || h > [src height] || [src textureType] != MTLTextureType2D) return 0;
++    if (!s_eng_depth_pso) {
++        MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
++        pd.vertexFunction   = [s_eng_helper_lib newFunctionWithName:@"eng_fullscreen_vs"];
++        pd.fragmentFunction = [s_eng_helper_lib newFunctionWithName:@"eng_depth_fs"];
++        pd.colorAttachments[0].pixelFormat = MTLPixelFormatR32Float;
++        NSError* err = nil;
++        s_eng_depth_pso = [s_dev newRenderPipelineStateWithDescriptor:pd error:&err];
++        if (!s_eng_depth_pso) { fg_fail("no depth resolve pipeline"); return 0; }
++    }
++    const u32 k = s_fg.depth_n++ % 3u;
++    id<MTLTexture> have = eng_obj(s_fg.depth_h[k]);
++    if (!have || [have width] != w || [have height] != h) {
++        if (s_fg.depth_h[k]) eng_obj_release(NULL, s_fg.depth_h[k]);
++        MTLTextureDescriptor* td =
++            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
++                                                               width:w height:h mipmapped:NO];
++        td.usage       = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++        td.storageMode = MTLStorageModePrivate;
++        s_fg.depth_h[k] = eng_obj_add_scaled([s_dev newTextureWithDescriptor:td], scaled);
++        if (!s_fg.depth_h[k]) { fg_fail("no memory for the depth copies"); return 0; }
++    }
++    if (!eng_rec_room()) return 0;
++    EngRecord* r = &s_eng_rec[s_eng_rec_count++];
++    memset(r, 0, sizeof *r);
++    r->kind = ENG_REC_DEPTH_RESOLVE;
++    r->depth = depth;
++    r->resolve_dst = s_fg.depth_h[k];
++    return s_fg.depth_h[k];
++}
++
++static void eng_framegen_frame(void* user, const struct rsx_framegen_frame* f)
++{
++    (void)user;
++    s_fg.pending = nil;
++    if (!s_fg.t0_ns) s_fg.t0_ns = fg_now();
++    const int ok = fg_on() && f && f->depth && s_fg.scene_recorded && eng_obj(f->depth);
++    s_fg.scene_recorded = 0;
++    if (!ok) { s_fg.run = 0; return; }
++    FgFrame* j = [FgFrame new];
++    j->scene = eng_obj(s_fg.scene_h[s_fg.n % 3u]);
++    j->prev  = eng_obj(s_fg.scene_h[(s_fg.n + 2u) % 3u]);
++    j->prev2 = eng_obj(s_fg.scene_h[(s_fg.n + 1u) % 3u]);
++    j->depth = eng_obj(f->depth);
++    memcpy(j->reproj, f->reproj, sizeof j->reproj);
++    memcpy(j->reproj2, f->reproj2, sizeof j->reproj2);
++    j->have_prev  = f->have_prev && s_fg.run >= 1;
++    j->have_prev2 = f->have_prev2 && s_fg.run >= 2;
++    if (!j->have_prev) s_fg.run = 0;            /* a camera cut starts a new run */
++    j->has_hud = (int)f->has_hud;
++    memcpy(j->m, f->m, sizeof j->m);
++    memcpy(j->eye_step, f->eye_step, sizeof j->eye_step);
++    memcpy(j->eye_step2, f->eye_step2, sizeof j->eye_step2);
++    j->near_ = f->near_; j->far_ = f->far_; j->fovy = f->fovy_deg; j->aspect = f->aspect;
++    j->static_below = f->static_below;
++    j->reversed = f->depth_reversed != 0;
++    const u64 now = fg_now();
++    j->dt = s_fg.last_ns ? (float)((double)(now - s_fg.last_ns) * 1e-9) : 1.0f / 30.0f;
++    if (!(j->dt > 0.001f)) j->dt = 0.001f;
++    if (j->dt > 0.25f) j->dt = 0.25f;
++    s_fg.last_ns = now;
++    j->run = ++s_fg.run;
++    s_fg.n++;
++    if (!j->scene || !j->prev || !j->prev2 || !j->depth) return;
++    s_fg.pending = j;
++}
++
++/* ---- encode side ---------------------------------------------------------- */
++
++#if FG_HAVE
++static NSString* const kFgMSL = @
++"#include <metal_stdlib>\n"
++"using namespace metal;\n"
++"struct FgOut { float4 pos [[position]]; float2 uv; };\n"
++"vertex FgOut fg_vs(uint vid [[vertex_id]]) {\n"
++"    float2 p = float2((vid << 1) & 2, vid & 2);\n"
++"    FgOut o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0);\n"
++"    o.uv = float2(p.x, 1.0 - p.y);\n"
++"    return o;\n"
++"}\n"
++/* The depth stretched to this target's size, and the camera motion vectors:
++ * (u, v, z, 1) . R is the same world point in the previous frame,
++ * homogeneous; previous - current, in UV units. A point that was behind the
++ * previous camera, or under misc.y (drawn with the camera), has none. */
++"struct FgMv { float4 r[4]; float4 misc; };\n"
++"struct FgMvOut { float z [[color(0)]]; float4 mv [[color(1)]]; };\n"
++"fragment FgMvOut fg_mv_fs(FgOut i [[stage_in]],\n"
++"                          texture2d<float> zt [[texture(0)]],\n"
++"                          constant FgMv& p [[buffer(0)]]) {\n"
++"    float2 size = p.misc.zw;\n"
++"    float2 uv = i.pos.xy / size;\n"
++"    uint2 zs = uint2(zt.get_width(), zt.get_height());\n"
++"    float z = zt.read(min(uint2(uv * float2(zs)), zs - 1u)).x;\n"
++"    float4 h = uv.x * p.r[0] + uv.y * p.r[1] + z * p.r[2] + p.r[3];\n"
++"    float2 mv = float2(0.0);\n"
++"    if (h.w * p.misc.x > 0.0 && z >= p.misc.y) mv = clamp(h.xy / h.w - uv, float2(-2.0), float2(2.0));\n"
++"    FgMvOut o; o.z = z; o.mv = float4(mv, 0.0, 1.0);\n"
++"    return o;\n"
++"}\n"
++"fragment float4 fg_hud_fs(FgOut i [[stage_in]],\n"
++"                          texture2d<float> interp [[texture(0)]],\n"
++"                          texture2d<float> scene [[texture(1)]],\n"
++"                          texture2d<float> fin [[texture(2)]]) {\n"
++"    uint2 px = uint2(i.pos.xy);\n"
++"    float4 a = scene.read(px), b = fin.read(px);\n"
++"    float3 d = abs(a.rgb - b.rgb);\n"
++"    return max(d.r, max(d.g, d.b)) > 0.0 ? b : interp.read(px);\n"
++"}\n"
++"fragment float4 fg_copy_fs(FgOut i [[stage_in]],\n"
++"                           texture2d<float> src [[texture(0)]],\n"
++"                           sampler s [[sampler(0)]]) {\n"
++"    return src.sample(s, i.uv);\n"
++"}\n";
++
++static id<MTLLibrary> fg_lib(void)
++{
++    if (!s_fg.lib) {
++        NSError* err = nil;
++        s_fg.lib = [s_dev newLibraryWithSource:kFgMSL options:nil error:&err];
++        if (!s_fg.lib) fprintf(stderr, "[RSX metal] PS3_FRAMEGEN shaders: %s\n", [[err localizedDescription] UTF8String]);
++    }
++    return s_fg.lib;
++}
++
++static id<MTLRenderPipelineState> fg_pso(NSString* fs, MTLPixelFormat fmt)
++{
++    if (!fg_lib()) return nil;
++    MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
++    pd.vertexFunction   = [s_fg.lib newFunctionWithName:@"fg_vs"];
++    pd.fragmentFunction = [s_fg.lib newFunctionWithName:fs];
++    pd.colorAttachments[0].pixelFormat = fmt;
++    NSError* err = nil;
++    id<MTLRenderPipelineState> p = [s_dev newRenderPipelineStateWithDescriptor:pd error:&err];
++    if (!p) fprintf(stderr, "[RSX metal] PS3_FRAMEGEN pipeline %s: %s\n", [fs UTF8String], [[err localizedDescription] UTF8String]);
++    return p;
++}
++
++static id<MTLTexture> fg_tex(id<MTLTexture> have, MTLPixelFormat fmt, NSUInteger w, NSUInteger h, MTLTextureUsage usage)
++{
++    if (have && [have width] == w && [have height] == h && [have pixelFormat] == fmt &&
++        ([have usage] & usage) == usage) return have;
++    MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt width:w height:h mipmapped:NO];
++    td.usage       = usage;
++    td.storageMode = MTLStorageModePrivate;
++    return [s_dev newTextureWithDescriptor:td];
++}
++
++static id<MTLRenderCommandEncoder> fg_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst)
++{
++    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
++    rp.colorAttachments[0].texture     = dst;
++    rp.colorAttachments[0].loadAction  = MTLLoadActionDontCare;
++    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
++    return [cb renderCommandEncoderWithDescriptor:rp];
++}
++
++/* `depth` stretched into `dz` and its motion through `reproj` (NULL: none,
++ * all zero) into `mv`, both at the colour's size. */
++static int fg_encode_mv(id<MTLCommandBuffer> cb, id<MTLTexture> depth, const float* reproj, float static_below,
++                        id<MTLTexture> mv, id<MTLTexture> dz)
++{
++    if (!s_fg.mv_pso) {
++        if (!fg_lib()) return 0;
++        MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
++        pd.vertexFunction   = [s_fg.lib newFunctionWithName:@"fg_vs"];
++        pd.fragmentFunction = [s_fg.lib newFunctionWithName:@"fg_mv_fs"];
++        pd.colorAttachments[0].pixelFormat = MTLPixelFormatR32Float;
++        pd.colorAttachments[1].pixelFormat = MTLPixelFormatRG16Float;
++        NSError* err = nil;
++        s_fg.mv_pso = [s_dev newRenderPipelineStateWithDescriptor:pd error:&err];
++        if (!s_fg.mv_pso) {
++            fprintf(stderr, "[RSX metal] PS3_FRAMEGEN motion pipeline: %s\n", [[err localizedDescription] UTF8String]);
++            return 0;
++        }
++    }
++    struct { float r[16]; float misc[4]; } p;
++    memset(&p, 0, sizeof p);
++    if (reproj) { memcpy(p.r, reproj, sizeof p.r); p.misc[0] = 1.0f; }
++    p.misc[1] = static_below;
++    p.misc[2] = (float)[mv width]; p.misc[3] = (float)[mv height];
++    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
++    rp.colorAttachments[0].texture     = dz;
++    rp.colorAttachments[0].loadAction  = MTLLoadActionDontCare;
++    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
++    rp.colorAttachments[1].texture     = mv;
++    rp.colorAttachments[1].loadAction  = MTLLoadActionDontCare;
++    rp.colorAttachments[1].storeAction = MTLStoreActionStore;
++    id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
++    if (!e) return 0;
++    [e setRenderPipelineState:s_fg.mv_pso];
++    [e setFragmentTexture:depth atIndex:0];
++    [e setFragmentBytes:&p length:sizeof p atIndex:0];
++    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++    [e endEncoding];
++    return 1;
++}
++
++/* Interpolator `slot` for these sizes and formats, or nil (and frame
++ * generation is off for good). */
++static id fg_interpolator(int slot, id<MTLTexture> color, id<MTLTexture> depth, int ui) API_AVAILABLE(macos(26.0))
++{
++    id<MTLFXFrameInterpolator> fi = (id<MTLFXFrameInterpolator>)s_fg.fi[slot];
++    if (fi && [fi outputWidth] == [color width] && [fi outputHeight] == [color height] &&
++        [fi inputWidth] == [depth width] && [fi inputHeight] == [depth height] &&
++        [fi colorTextureFormat] == [color pixelFormat] && [fi depthTextureFormat] == [depth pixelFormat] &&
++        s_fg.fi_ui[slot] == ui)
++        return fi;
++    s_fg.fi[slot] = nil; s_fg.calls[slot] = 0;
++    /* MetalFX is opened at run time, as for PS3_UPSCALE: nothing links
++     * against it, and a system without the class goes without. */
++    static Class desc_class;
++    static int opened;
++    if (!opened) {
++        opened = 1;
++        dlopen("/System/Library/Frameworks/MetalFX.framework/MetalFX", RTLD_LAZY | RTLD_LOCAL);
++        desc_class = NSClassFromString(@"MTLFXFrameInterpolatorDescriptor");
++    }
++    if (!desc_class) { fg_fail("MetalFX frame interpolation is not on this system"); return nil; }
++    if (![desc_class supportsDevice:s_dev]) { fg_fail("not supported on this GPU"); return nil; }
++    MTLFXFrameInterpolatorDescriptor* d = [desc_class new];
++    d.inputWidth   = [depth width];  d.inputHeight  = [depth height];
++    d.outputWidth  = [color width];  d.outputHeight = [color height];
++    d.colorTextureFormat  = [color pixelFormat];
++    d.outputTextureFormat = [color pixelFormat];
++    d.depthTextureFormat  = [depth pixelFormat];
++    d.motionTextureFormat = MTLPixelFormatRG16Float;
++    if (ui) d.uiTextureFormat = [color pixelFormat];
++    d.scaler = nil;                 /* no temporal scaler: colour is at the output size */
++    fi = [d newFrameInterpolatorWithDevice:s_dev];
++    if (!fi) { fg_fail("could not create the interpolator"); return nil; }
++    if (([color usage] & [fi colorTextureUsage]) != [fi colorTextureUsage] ||
++        ([depth usage] & [fi depthTextureUsage]) != [fi depthTextureUsage]) {
++        fg_fail("the colour or depth copy's usage does not allow it"); return nil; }
++    s_fg.fi[slot] = fi; s_fg.fi_ui[slot] = ui;
++    if (!s_fg.said++)
++        fprintf(stderr, "[RSX metal] PS3_FRAMEGEN: MetalFX frame interpolation %lux%lu\n",
++                (unsigned long)[color width], (unsigned long)[color height]);
++    return fi;
++}
++
++/* One interpolation into `out`: the frame between `prev` and `cur`. */
++static int fg_encode_interp(id<MTLCommandBuffer> cb, int slot, const FgFrame* j, id<MTLTexture> prev,
++                            id<MTLTexture> cur, id<MTLTexture> dz, id<MTLTexture> mv, id<MTLTexture> ui,
++                            int reset, float dt, id<MTLTexture> out) API_AVAILABLE(macos(26.0))
++{
++    id<MTLFXFrameInterpolator> fi = (id<MTLFXFrameInterpolator>)fg_interpolator(slot, cur, dz, ui != nil);
++    if (!fi) return 0;
++    fi.colorTexture     = cur;
++    fi.prevColorTexture = prev;
++    fi.depthTexture     = dz;
++    fi.motionTexture    = mv;
++    fi.outputTexture    = out;
++    fi.uiTexture        = ui;
++    fi.uiTextureComposited = ui != nil;
++    fi.motionVectorScaleX = (float)[mv width];      /* the texture holds UV differences */
++    fi.motionVectorScaleY = (float)[mv height];
++    fi.jitterOffsetX = 0.0f; fi.jitterOffsetY = 0.0f;
++    fi.depthReversed = j->reversed ? YES : NO;      /* which end of the depth range is far */
++    fi.nearPlane = j->near_; fi.farPlane = j->far_;
++    fi.fieldOfView = j->fovy; fi.aspectRatio = j->aspect;
++    fi.deltaTime = dt;
++    fi.shouldResetHistory = reset ? YES : NO;
++    [fi encodeToCommandBuffer:cb];
++    if (reset) s_fg.calls[slot] = 0;
++    s_fg.calls[slot]++;
++    return 1;
++}
++#endif /* FG_HAVE */
++
++/* The live path: encode this frame's interpolation after its records.
++ * Returns the picture to show before the frame (the guest surface's size and
++ * format, HUD included), or nil when there is none this time. */
++static id<MTLTexture> fg_encode(id<MTLCommandBuffer> cb, FgFrame* j, id<MTLTexture> fin)
++{
++#if FG_HAVE
++    if (!j || s_fg.failed) return nil;
++    if (@available(macOS 26.0, *)) {
++        const NSUInteger w = [j->scene width], h = [j->scene height];
++        const MTLPixelFormat fmt = [j->scene pixelFormat];
++        if ([fin width] != w || [fin height] != h || [fin pixelFormat] != fmt) return nil;
++        const MTLTextureUsage use = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++        s_fg.mv  = fg_tex(s_fg.mv, MTLPixelFormatRG16Float, w, h, use);
++        s_fg.dz  = fg_tex(s_fg.dz, MTLPixelFormatR32Float, w, h, use);
++        s_fg.out = fg_tex(s_fg.out, fmt, w, h, use);
++        if (!s_fg.mv || !s_fg.dz || !s_fg.out) { fg_fail("no memory for its targets"); return nil; }
++        s_fg.frames++;
++        if (!j->have_prev) return nil;          /* nothing to interpolate from */
++        if (!fg_encode_mv(cb, j->depth, j->reproj, j->static_below, s_fg.mv, s_fg.dz)) {
++            fg_fail("the motion pass failed"); return nil; }
++        const int ui = s_fg.ui_metalfx && j->has_hud;
++        if (!fg_encode_interp(cb, 0, j, j->prev, j->scene, s_fg.dz, s_fg.mv, ui ? fin : nil, j->run <= 2,
++                              j->dt, s_fg.out))
++            return nil;
++        s_fg.interpolated++;
++        if (!j->has_hud || ui) return s_fg.out;
++        if (!s_fg.hud_pso || s_fg.hud_fmt != fmt) {
++            s_fg.hud_pso = fg_pso(@"fg_hud_fs", fmt); s_fg.hud_fmt = fmt;
++            if (!s_fg.hud_pso) { fg_fail("the HUD pass failed"); return nil; }
++        }
++        s_fg.hud_out = fg_tex(s_fg.hud_out, fmt, w, h, use);
++        id<MTLRenderCommandEncoder> e = s_fg.hud_out ? fg_pass(cb, s_fg.hud_out) : nil;
++        if (!e) return s_fg.out;
++        [e setRenderPipelineState:s_fg.hud_pso];
++        [e setFragmentTexture:s_fg.out atIndex:0];
++        [e setFragmentTexture:j->scene atIndex:1];
++        [e setFragmentTexture:fin atIndex:2];
++        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++        [e endEncoding];
++        return s_fg.hud_out;
++    }
++    fg_fail("needs macOS 26");
++    return nil;
++#else
++    (void)cb; (void)j; (void)fin;
++    fg_fail("built without MetalFX");
++    return nil;
++#endif
++}
++
++/* ---- the pacer: the real frame, half an interval after the interpolated one */
++
++static struct {
++    pthread_mutex_t mu;
++    pthread_cond_t  cv, done;
++    int started, pending, flush;
++    id<MTLTexture> tex;
++    u64 at_ns;
++    u32 sharp_bits;             /* the sharpening the frame left to the window host (slot_sharpen) */
++    u32 shown, flushed;
++} s_fgp = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .done = PTHREAD_COND_INITIALIZER };
++
++#if FG_HAVE
++static void* fg_pacer_main(void* arg)
++{
++    (void)arg;
++    pthread_setname_np("ps3recomp.framegen.pacer");
++    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++    pthread_mutex_lock(&s_fgp.mu);
++    for (;;) {
++        while (!s_fgp.pending) pthread_cond_wait(&s_fgp.cv, &s_fgp.mu);
++        while (!s_fgp.flush) {
++            const u64 now = fg_now();
++            if (now >= s_fgp.at_ns) break;
++            const u64 left = s_fgp.at_ns - now;
++            struct timespec ts = { (time_t)(left / 1000000000ull), (long)(left % 1000000000ull) };
++            pthread_cond_timedwait_relative_np(&s_fgp.cv, &s_fgp.mu, &ts);
++        }
++        id<MTLTexture> tex = s_fgp.tex;
++        if (s_fgp.flush) s_fgp.flushed++;
++        pthread_mutex_unlock(&s_fgp.mu);
++        @autoreleasepool {
++            CAMetalLayer* layer = (s_headless || s_host) ? nil : s_layer;
++            id<CAMetalDrawable> drawable = (layer && tex && s_fg.copy_pso) ? [layer nextDrawable] : nil;
++            id<MTLTexture> dst = [drawable texture];
++            int host_slot = -1;
++            const u32 host_gen = s_host_gen;
++            if (s_host && tex && s_fg.copy_pso && (host_slot = host_acquire()) >= 0) {
++                dst = s_host_tex[host_slot];
++                if (!dst || [dst width] != [tex width] || [dst height] != [tex height]) {
++                    host_frame_done(host_slot, host_gen, 0); host_slot = -1; dst = nil; }
++            }
++            if (tex && s_fg.copy_pso && dst && [dst pixelFormat] == s_fg.copy_fmt) {
++                id<MTLCommandBuffer> cb = [s_queue commandBuffer];
++                id<MTLRenderCommandEncoder> e = fg_pass(cb, dst);
++                if (e) {
++                    [e setRenderPipelineState:s_fg.copy_pso];
++                    [e setFragmentTexture:tex atIndex:0];
++                    [e setFragmentSamplerState:s_eng_linear_sampler atIndex:0];
++                    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
++                    [e endEncoding];
++                }
++                if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
++                if (host_slot >= 0) {
++                    const int hs = host_slot;
++                    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
++                        host_frame_done(hs, host_gen, [done status] == MTLCommandBufferStatusCompleted);
++                    }];
++                    host_slot = -1;
++                }
++                [cb commit];
++            }
++            if (host_slot >= 0) host_frame_done(host_slot, host_gen, 0);   /* not used: hand it back */
++        }
++        pthread_mutex_lock(&s_fgp.mu);
++        s_fgp.shown++;
++        s_fgp.pending = 0; s_fgp.flush = 0; s_fgp.tex = nil;
++        pthread_cond_broadcast(&s_fgp.done);
++    }
++    return NULL;
++}
++#endif
++
++/* A real frame still waiting for its time goes out now (the next frame is
++ * here). Called before a present takes a drawable, so the two threads never
++ * hold the layer at once. */
++static void fg_pacer_flush(void)
++{
++    if (!s_fgp.started) return;
++    pthread_mutex_lock(&s_fgp.mu);
++    if (s_fgp.pending) {
++        s_fgp.flush = 1;
++        pthread_cond_signal(&s_fgp.cv);
++        while (s_fgp.pending) pthread_cond_wait(&s_fgp.done, &s_fgp.mu);
++    }
++    pthread_mutex_unlock(&s_fgp.mu);
++}
++
++/* The private target the real frame's present chain renders into (the
++ * drawable's size and format). nil: no pacing possible, present as usual. */
++static id<MTLTexture> fg_real_target(id<MTLTexture> drawable_tex)
++{
++#if FG_HAVE
++    const MTLPixelFormat fmt = [drawable_tex pixelFormat];
++    if (!s_fg.copy_pso || s_fg.copy_fmt != fmt) {
++        fg_pacer_flush();
++        s_fg.copy_pso = fg_pso(@"fg_copy_fs", fmt); s_fg.copy_fmt = fmt;
++        if (!s_fg.copy_pso) { fg_fail("the copy pass failed"); return nil; }
++    }
++    const u32 k = s_fg.real_n++ % 3u;
++    s_fg.real[k] = fg_tex(s_fg.real[k], fmt, [drawable_tex width], [drawable_tex height],
++                          MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
++    return s_fg.real[k];
++#else
++    (void)drawable_tex;
++    return nil;
++#endif
++}
++
++/* After the frame's command buffer is committed: show `tex` in `after_s`. */
++static void fg_pacer_schedule(id<MTLTexture> tex, float after_s)
++{
++#if FG_HAVE
++    if (!s_fgp.started) {
++        pthread_t th;
++        pthread_attr_t at;
++        pthread_attr_init(&at);
++        pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
++        if (pthread_create(&th, &at, fg_pacer_main, NULL) != 0) { fg_fail("no pacer thread"); return; }
++        s_fgp.started = 1;
++    }
++    pthread_mutex_lock(&s_fgp.mu);
++    s_fgp.tex = tex;
++    s_fgp.sharp_bits = s_eng_sharpen_bits;
++    s_fgp.at_ns = fg_now() + (u64)((double)after_s * 1e9);
++    s_fgp.pending = 1; s_fgp.flush = 0;
++    pthread_cond_signal(&s_fgp.cv);
++    pthread_mutex_unlock(&s_fgp.mu);
++#else
++    (void)tex; (void)after_s;
++#endif
++}
++
++/* PS3RECOMP_ENG_FPSLOG: what frame generation did, per 10 s. */
++static void fg_report(void)
++{
++    static int on = -1;
++    if (on < 0) on = getenv("PS3RECOMP_ENG_FPSLOG") || getenv("PS3_FRAMEGEN_LOG") ? 1 : 0;
++    if (!on || !s_fg.frames) return;
++    const u64 now = fg_now();
++    if (!s_fg.stat_ns) s_fg.stat_ns = now;
++    if (now - s_fg.stat_ns < 10000000000ull) return;
++    pthread_mutex_lock(&s_fgp.mu);
++    const u32 shown = s_fgp.shown, flushed = s_fgp.flushed;
++    s_fgp.shown = s_fgp.flushed = 0;
++    pthread_mutex_unlock(&s_fgp.mu);
++    fprintf(stderr, "[rsx framegen] %u frames with a camera, %u interpolated; %u real frames paced"
++            " (%u early: the next frame came first)\n", s_fg.frames, s_fg.interpolated, shown, flushed);
++    s_fg.frames = s_fg.interpolated = 0; s_fg.stat_ns = now;
++}
++
++/* ---- PS3_FRAMEGEN_TEST ---------------------------------------------------- */
++
++#if FG_HAVE
++static void fg_test_dump(const char* dir, u32 k, const char* name, id<MTLTexture> t, u32 bpp)
++{
++    const u32 w = (u32)[t width], h = (u32)[t height];
++    id<MTLBuffer> buf = [s_dev newBufferWithLength:(NSUInteger)w * h * bpp options:MTLResourceStorageModeShared];
++    if (!buf) return;
++    id<MTLCommandBuffer> cb = [s_queue commandBuffer];
++    id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
++    [b copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
++            sourceSize:MTLSizeMake(w, h, 1) toBuffer:buf destinationOffset:0
++   destinationBytesPerRow:(NSUInteger)w * bpp destinationBytesPerImage:(NSUInteger)w * h * bpp];
++    [b endEncoding];
++    [cb commit];
++    [cb waitUntilCompleted];
++    char path[1024];
++    snprintf(path, sizeof path, "%s/t%03u_%s_%ux%u.raw", dir, k, name, w, h);
++    FILE* f = fopen(path, "wb");
++    if (f) { fwrite([buf contents], 1, (size_t)w * h * bpp, f); fclose(f); }
++}
++#endif
++
++/* After the present was committed (RSX thread, headless). Frames 1, 3, 5...
++ * of a run are the stream the test interpolator sees; the even ones are the
++ * truth it is compared with. */
++static void fg_test_step(FgFrame* j, id<MTLTexture> fin)
++{
++#if FG_HAVE
++    const char* dir = fg_test_dir();
++    if (!dir || !j || s_fg.failed) return;
++    if (@available(macOS 26.0, *)) {
++        static id<MTLTexture> mv2, mv0, dz, out, out0;
++        static u32 triples, dumps, every, max_dumps, stream;
++        static double at, gpu_ms; static u32 gpu_n;
++        static float scales[6]; static u32 n_scales;
++        static id<MTLTexture> outs[6];
++        if (!every) {
++            const char* e = getenv("PS3_FRAMEGEN_TEST_EVERY"); every = e && atoi(e) > 0 ? (u32)atoi(e) : 20u;
++            e = getenv("PS3_FRAMEGEN_TEST_MAX"); max_dumps = e && atoi(e) > 0 ? (u32)atoi(e) : 30u;
++            e = getenv("PS3_FRAMEGEN_TEST_AT"); at = e ? atof(e) : 0.0;
++            e = getenv("PS3_FRAMEGEN_TEST_SCALES");
++            while (e && *e && n_scales < 6) { char* end = NULL; const float v = strtof(e, &end);
++                if (end == e) break; scales[n_scales++] = v; e = *end == ',' ? end + 1 : end; }
++        }
++        if (j->run < 3 || !(j->run & 1u)) { if (j->run < 3) stream = 0; return; }
++        if (!j->have_prev2) { stream = 0; return; }
++        const NSUInteger w = [j->scene width], h = [j->scene height];
++        const MTLPixelFormat fmt = [j->scene pixelFormat];
++        const MTLTextureUsage use = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++        mv2  = fg_tex(mv2, MTLPixelFormatRG16Float, w, h, use);
++        mv0  = fg_tex(mv0, MTLPixelFormatRG16Float, w, h, use);
++        dz   = fg_tex(dz, MTLPixelFormatR32Float, w, h, use);
++        out  = fg_tex(out, fmt, w, h, use);
++        out0 = fg_tex(out0, fmt, w, h, use);
++        if (!mv2 || !mv0 || !dz || !out || !out0) return;
++        /* PS3_FRAMEGEN_TEST_TSCALE: the motion scaled (diagnostic); a scale
++         * other than 1 should score worse. */
++        const float* r2 = j->reproj2;
++        const int reset = (stream == 0);
++        id<MTLCommandBuffer> cb = [s_queue commandBuffer];
++        if (!fg_encode_mv(cb, j->depth, r2, j->static_below, mv2, dz) ||
++            !fg_encode_interp(cb, 1, j, j->prev2, j->scene, dz, mv2, nil, reset, j->dt * 2.0f, out)) return;
++        [cb commit];
++        [cb waitUntilCompleted];
++        const double g1 = ([cb GPUEndTime] - [cb GPUStartTime]) * 1e3;
++        id<MTLCommandBuffer> cb0 = [s_queue commandBuffer];
++        if (!fg_encode_mv(cb0, j->depth, NULL, j->static_below, mv0, dz) ||
++            !fg_encode_interp(cb0, 2, j, j->prev2, j->scene, dz, mv0, nil, reset, j->dt * 2.0f, out0)) return;
++        [cb0 commit];
++        [cb0 waitUntilCompleted];
++        for (u32 si = 0; si < n_scales; si++) {   /* motion ~ R - I: a fair scale while w stays near 1 */
++            float rs[16];
++            for (int i = 0; i < 16; i++) { const float id1 = (i % 5 == 0) ? 1.0f : 0.0f; rs[i] = id1 + scales[si] * (r2[i] - id1); }
++            outs[si] = fg_tex(outs[si], fmt, w, h, use);
++            id<MTLCommandBuffer> cbs = [s_queue commandBuffer];
++            if (!outs[si] || !fg_encode_mv(cbs, j->depth, rs, j->static_below, mv0, dz) ||
++                !fg_encode_interp(cbs, 3 + (int)si, j, j->prev2, j->scene, dz, mv0, nil, reset, j->dt * 2.0f, outs[si])) return;
++            [cbs commit];
++            [cbs waitUntilCompleted];
++        }
++        stream++;
++        if (stream > 3) { gpu_ms += g1; gpu_n++; }
++        triples++;
++        if (gpu_n && triples % 100u == 0)
++            fprintf(stderr, "[framegen test] %u triples; motion pass + interpolation %.2f ms GPU on average\n",
++                    triples, gpu_ms / gpu_n);
++        if (stream <= 3 || dumps >= max_dumps || (triples % every) != 0) return;
++        if (at > 0.0 && (double)(fg_now() - s_fg.t0_ns) * 1e-9 < at) return;
++        /* The motion of this triple with the real reprojection, for the dump. */
++        id<MTLCommandBuffer> cbm = [s_queue commandBuffer];
++        fg_encode_mv(cbm, j->depth, r2, j->static_below, mv2, dz);
++        [cbm commit]; [cbm waitUntilCompleted];
++        const u32 k = dumps++;
++        fg_test_dump(dir, k, "c0", j->prev2, 4);
++        fg_test_dump(dir, k, "c1", j->prev, 4);
++        fg_test_dump(dir, k, "c2", j->scene, 4);
++        fg_test_dump(dir, k, "interp", out, 4);
++        fg_test_dump(dir, k, "interp0", out0, 4);
++        for (u32 si = 0; si < n_scales; si++) {
++            char nm[32]; snprintf(nm, sizeof nm, "interpS%g", scales[si]);
++            fg_test_dump(dir, k, nm, outs[si], 4);
++        }
++        fg_test_dump(dir, k, "mv", mv2, 4);
++        fg_test_dump(dir, k, "depth", dz, 4);
++        if (j->have_prev && s_fg.out && fin) {
++            fg_test_dump(dir, k, "live", (j->has_hud && !s_fg.ui_metalfx && s_fg.hud_out) ? s_fg.hud_out : s_fg.out, 4);
++            fg_test_dump(dir, k, "final", fin, 4);
++        }
++        char path[1024];
++        snprintf(path, sizeof path, "%s/t%03u_meta.txt", dir, k);
++        FILE* f = fopen(path, "w");
++        if (f) {
++            fprintf(f, "time %ld\nrun %u\ngpu_ms %.3f\nbgra %d\nnear %g\nfar %g\nfovy %g\ndt %g\nhas_hud %d\nreproj2",
++                    (long)time(NULL), j->run, g1,
++                    (fmt == MTLPixelFormatBGRA8Unorm || fmt == MTLPixelFormatBGRA8Unorm_sRGB) ? 1 : 0,
++                    j->near_, j->far_, j->fovy, j->dt, j->has_hud);
++            for (int i = 0; i < 16; i++) fprintf(f, " %.9g", j->reproj2[i]);
++            fprintf(f, "\nreproj");
++            for (int i = 0; i < 16; i++) fprintf(f, " %.9g", j->reproj[i]);
++            fprintf(f, "\nm");
++            for (int i = 0; i < 16; i++) fprintf(f, " %.9g", j->m[i]);
++            fprintf(f, "\neye_step %.6f %.6f %.6f\neye_step2 %.6f %.6f %.6f\n", j->eye_step[0], j->eye_step[1],
++                    j->eye_step[2], j->eye_step2[0], j->eye_step2[1], j->eye_step2[2]);
++            fclose(f);
++        }
++        fprintf(stderr, "[framegen test] dumped triple %u (run frame %u, %.2f ms GPU) to %s\n", k, j->run, g1, dir);
++    }
++#else
++    (void)j; (void)fin;
 +#endif
 +}
 diff --git a/libs/video/rsx_vertex_compact.c b/libs/video/rsx_vertex_compact.c
