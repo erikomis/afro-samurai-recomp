@@ -287,7 +287,17 @@ a port bug and a bug of the original game are different things.
 
 - [ ] Extra checkpoints that restore health, enemies, scripts and flags
   without softlocks.
-- [ ] An optional boss balance (telegraphs, damage, timing).
+- [ ] An optional boss balance (telegraphs, damage, timing). First step
+  (2026-11-14): **game speed** (`AFRO_GAME_SPEED=50-100`, the slider under
+  Game > Assist in the launcher). Below 100% everything slows alike, the
+  attack tells and the window to answer them included; the sound keeps its
+  pitch. Measured in the village: 29.3 fps at 100%, 22.4 at 75% (p50
+  44.5 ms, deviation 2.9). It is a blunt tool: it changes no damage and no
+  single boss. Scaling the damage taken needs the place where the game
+  keeps Afro's health: `port/memscan.cpp` (`AFRO_MEMSCAN`) is the memory
+  scanner written for that; three searches (values that fall while he is
+  beaten) have not isolated the address yet. No boss has been reached in
+  this port, so none of this has been tried against one.
 - [ ] A move list and combo feedback; skippable cutscenes where the state
   after them is safe to set up.
 
