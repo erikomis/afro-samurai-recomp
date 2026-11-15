@@ -43,6 +43,10 @@ mkdir -p "$PS3RECOMP_MSL_CACHE"
 [ -d "$HOME/Library/Application Support/rpcs3/dev_flash" ] && \
     export PS3_DEV_FLASH="${PS3_DEV_FLASH:-$HOME/Library/Application Support/rpcs3/dev_flash}"
 export PS3_TITLE=${PS3_TITLE:-"Afro Samurai"}
+# The game's own icon in the Dock while it runs, read from the player's disc
+# (nothing of the game is copied into the build); without it macOS shows the
+# generic "exec" icon. The launcher passes the same variable.
+[ -f "$AFRO_MOUNT/PS3_GAME/ICON0.PNG" ] && export PS3_APP_ICON=${PS3_APP_ICON:-$AFRO_MOUNT/PS3_GAME/ICON0.PNG}
 # The in-game menu (F1, Cmd+, or L3+R3) in the port's red. In a window it
 # keeps what the player changes in rpcs3/overlay.ini and the bindings it
 # rebinds in rpcs3/input.toml, beside this checkout's saves; a headless run
