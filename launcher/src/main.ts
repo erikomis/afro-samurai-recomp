@@ -56,6 +56,7 @@ export interface Settings {
   padGyroMode: string;
   padGyroInvertY: boolean;
   audioVolume: number;
+  gameSpeed: number;
   audioMute: boolean;
   audioDevice: string;
   audioDownmix: boolean;
@@ -527,6 +528,7 @@ function bindSettings() {
   bindRange("pad-adaptive", "padAdaptive", (v) => (v > 0 ? String(v) : t("settings.off")));
   bindRange("pad-gyro", "padGyro", (v) => (v > 0 ? `${v}%` : t("settings.off")));
   bindRange("audio-volume", "audioVolume", (v) => `${v}%`);
+  bindRange("game-speed", "gameSpeed", (v) => `${v}%`);
   const lutSync = () => {
     $("lut-file").textContent = settings.lutPath ? tilde(settings.lutPath) : t("settings.lutNone");
   };
@@ -651,6 +653,7 @@ const DEFAULTS: Partial<Settings> = {
   padGyroMode: "always",
   padGyroInvertY: false,
   audioVolume: 100,
+  gameSpeed: 100,
   audioMute: false,
   audioDevice: "",
   audioDownmix: false,
