@@ -7,13 +7,14 @@ A native port of **Afro Samurai** (PS3, disc `BLUS30264`, v01.00) to
 code is translated to C/C++ and compiled into a native executable, with
 graphics on Metal. It is not an emulator.
 
-**It reaches gameplay, and the game renders correctly.** From the boot
-through the logo movies, the main menu and New Game (or Continue), the first
-level plays in a window with a controller: Afro, Ninja Ninja and the village
-are drawn textured and lit, and the opening cutscene and the combat tutorial
-run. It has been played in a window without a crash and runs at 30 frames a
-second like the PS3, and the in-game audio now sounds right. See
-[Status](#status).
+**It reaches gameplay, and the game renders correctly.** New Game plays the
+opening cutscene and the tutorial level, and Continue loads a save into the
+village: Afro, Ninja Ninja and the levels are drawn textured and lit, with a
+controller, in a window. It targets the PS3's 30 frames a second (29.3
+measured in the village), the in-game audio sounds right, and a
+[launcher](#the-launcher) installs and starts it. The rest of the story is
+untested. See [Status](#status).
+
 
 | | |
 | --- | --- |
@@ -30,9 +31,9 @@ and the tools of the author's other ports
 [Resistance 2](https://github.com/erikomis/resistance2-recomp)).
 
 > [!WARNING]
-> **Early work in progress.** The first level is playable, but only its
-> start has been played, and the grass and foliage textures still await a
-> final visual check. There are no releases: you build the game yourself from your own
+> **Work in progress.** Only the tutorial level and the village have been
+> seen, no boss has been reached, and the grass and foliage textures still
+> await a final visual check. There are no releases: you build the game yourself from your own
 > disc. Apple-silicon macOS only. What is missing is in
 > [ROADMAP.md](ROADMAP.md).
 
@@ -43,7 +44,7 @@ and the tools of the author's other ports
 
 ## Status
 
-As of 2026-11-07: boot → heaps and static constructors → SPURS and the
+As of 2026-11-14: boot → heaps and static constructors → SPURS and the
 game's threads → the save is loaded → audio up → the logo and credit movies
 (`bng.bik`, `two_headbands.bik`, `afro_credit.bik`) → the main menu over
 `background_movie.bik` → New Game or Continue → the 3D loading screen → the
@@ -51,7 +52,32 @@ opening cutscene and the combat tutorial, rendered correctly, controlled
 with a pad (Xbox Series X and DualSense through SDL). RPCS3 running the same
 disc was the reference for what the scene should look like.
 
-Since then (2026-11-11), the audio and the textures:
+The latest work (2026-11-13 and 14):
+
+- **A vertex cache in the draw engine:** the village went from 23.0-25.4 to
+  28.2-29.3 fps on a Mac loaded by other work (`PS3RECOMP_ENG_VCACHE=0`
+  turns it off). 10.6 million cache hits compared with the uncached result
+  were identical.
+- **Textures up to 8 frames late, fixed:** the texture cache's quick check
+  missed textures the game updates a little at a time.
+- **Each frame presented once:** every flip used to be shown twice, which
+  also made frame counters read double.
+- **In-game menu and HUD** (F1, Cmd+, or L3+R3): picture, sound, controls
+  and performance, changed while playing.
+- **DualSense:** adaptive triggers, the light bar, the gyro on the camera.
+- **Button prompts** that show Xbox letters or keys when the controller in
+  use is not a PlayStation one (the four face buttons).
+- **Supersampling, 5K internal resolution and frame generation**
+  (experimental, macOS 26 or later, off by default).
+- **A game speed assist** (50-100%): the first step of a fairer balance.
+  Damage is not changed yet.
+- **A 25-minute headless run** in the village, walking and fighting, with
+  no hang and no growth in GPU memory.
+
+Most of these were checked by scripted runs and tests, not by hand: see the
+known issues.
+
+Before that (2026-11-11), the audio and the textures:
 
 - **In-game audio (slow, smeared, unintelligible in windowed play), fixed.**
   A sample of the session showed the FMOD mixer SPU thread spending 84% of
@@ -192,9 +218,16 @@ Known issues, being worked on:
   but the final look at the courtyard grass in a windowed session is
   pending. Other broken textures may remain and have not been reported yet:
   please open an [issue](https://github.com/erikomis/afro-samurai-recomp/issues) with a screenshot.
-- **Only the start of the first level has been played** (the bridge and
-  the village, 25 minutes in a row with no hang and no memory growth); the
-  rest of the game is untested.
+- **Only the tutorial level (New Game) and the village (Continue) have been
+  seen**, the village for 25 minutes in a row by a scripted run; the rest of
+  the game is untested and no boss has been reached. The game has not been
+  seen writing a new checkpoint further on.
+- **Not tried by hand:** the in-game menu, a real DualSense's triggers,
+  light and gyro, a real Xbox controller's prompts, frame generation and
+  supersampling in play.
+- **Frame generation** smears fast-moving characters and interpolates the
+  game's HUD with the rest.
+- **Memory:** 1.5-1.6 GB in a 9-minute fight with the vertex cache on.
 - **Frame pacing** is not yet even: in the village, with the vertex
   cache, 29.3 fps with a p99 of 54 ms on a loaded Mac; not yet measured on
   an idle Mac or in other levels.
@@ -236,8 +269,9 @@ imports 156 firmware functions from 12 libraries; it saves through
 
 The toolkit is upstream ps3recomp **v0.19.0** (`ae92407b`) plus this port's
 changes (the memory pools, the tracked mapper, the first-save answer,
-`cellKbRead`, the SPURS lock-free queue), which are generic and env-gated,
-kept as one patch:
+`cellKbRead`, the SPURS lock-free queue and job chains, the vertex cache,
+the picture options, the in-game menu with Dear ImGui, frame generation, the
+controller extras), which are generic and env-gated, kept as one patch:
 [`patches/ps3recomp-ae92407b-afro.patch`](patches/). `tools/setup_toolkit.sh`
 clones upstream, checks out `ae92407b` and applies it next to this repository
 (`../ps3recomp-afro`); `tools/export_toolkit_patch.sh` writes a changed
@@ -331,11 +365,12 @@ to Play in one button (the Command Line Tools, Homebrew's build tools, the
 sources, `tools/install.sh`: setup, stage, decrypt, analyse, lift, SPU,
 build; it resumes where it stopped). **Play** starts the game with
 `tools/run.sh`'s environment and the settings you chose (window, fullscreen
-or borderless, the screen, vsync; internal resolution up to 4K
-(experimental), MetalFX, FXAA/SMAA, sharpening, 16× anisotropic filtering,
+or borderless, the screen, vsync; internal resolution up to 5K
+(experimental), frame generation (experimental), MetalFX, FXAA/SMAA, sharpening, 16× anisotropic filtering,
 gamma, vibrance, contrast, vignette, grain, a colour LUT; the shader cache,
 parallel skinning; the console language, movies, volume, output device,
-mute; remappable keyboard, mouse and controller, the mouse camera, rumble);
+mute; remappable keyboard, mouse and controller, the mouse camera, rumble, the
+DualSense's extras, the button icons; the in-game menu; the game speed);
 **Stop** quits it
 cleanly. It also has a saves manager (backups, copies to and from RPCS3,
 .zip), debug mode with frame captures and a log summary, the game log, the
@@ -369,7 +404,9 @@ saves with `tools/run.sh`. Details in [`launcher/README.md`](launcher/README.md)
 | `SPU_RELOC_OFF=1` | leaves FMOD's 18 plugin overlays to the SPU interpreter (A/B for the audio fix) |
 | `PS3RECOMP_ENG_A2C=0` | ignores alpha-to-coverage (`0x1D7C`) again, so cut-out cards draw whole |
 | `GCM_ENGINE_3D_SUBCH=0` | 2D blit methods reach the 3D register file again (grass loses its alpha test; the port sets it to 1) |
-| `PS3RECOMP_ENG_TEXHASH_FULL=1` | hashes whole textures every frame, to test stale streamed textures (unconfirmed) |
+| `PS3RECOMP_ENG_TEXHASH_FULL=1` | hashes whole textures every frame; not needed since the late-texture fix, kept for comparison |
+| `PS3RECOMP_ENG_TEXHASH_STATS=1` | names each texture the quick check missed (from then on it is hashed in full at every use) |
+| `AFRO_PRESENT_TWICE=1` | presents every flip twice, as before 2026-11-13 (for comparison) |
 | `PS3_AUDIO_DOWNMIX=itu` | optional stereo fold-down of the multichannel mix (off by default) |
 | `SPURS_JC_JOBLIST_PAR=<n>` | runs a JOBLIST's jobs on up to n host threads (the port sets 4; 0 = one after another) |
 | `PS3RECOMP_VTX_REMAP_HASH=1` | the vertex dedupe uses its hash for every draw again (A/B) |
@@ -400,11 +437,14 @@ saves with `tools/run.sh`. Details in [`launcher/README.md`](launcher/README.md)
 | `AFRO_TEXT_RO=1` | makes the game's code read-only after load, so a host write into it (an HLE copy, an SPU DMA, a file read) stops with its caller; `AFRO_TEXT_RO_CONT=1` reports each writer once and goes on |
 | `AFRO_WRAP=<program>` | runs the game under a wrapper (a debugger script) |
 
-The seven defaults above (`PS3_MMAPPER_TRACK`, `PS3_MAPPER_WIDE`,
-`SPU_INTERP_UNLIFTED`, `SAVEDATA_CBRESULT_STRICT` and the three `SPURS_*`
-job switches) are set in `afro_defaults()` in
-[`port/main.cpp`](port/main.cpp) unless they are already in the environment;
-so are `GCM_ENGINE_3D_SUBCH=1` and `SPURS_JC_JOBLIST_PAR=4`.
+The defaults `afro_defaults()` sets in [`port/main.cpp`](port/main.cpp),
+unless they are already in the environment: `PS3_MMAPPER_TRACK=1`,
+`PS3_MAPPER_WIDE=1`, `SPU_INTERP_UNLIFTED=1`, `SAVEDATA_CBRESULT_STRICT=1`,
+`SPURS_JG_WAIT_FOREVER=1`, `SPURS_JC_EVENT_FROM_JOB=1`, `SPURS_JOB_CTX_V1=1`,
+`SPURS_JC_JOBLIST_PAR=4`, the flip pacing (`GCM_PREPAREFLIP_FIFO=2`,
+`GCM_FLIPCB_ONTICK=1`, `GCM_SEMA_ACQUIRE=1`, `GCM_SEMA_ACQUIRE_MS=250`),
+`GCM_ENGINE_3D_SUBCH=1` and frame generation's camera
+(`PS3_FRAMEGEN_VPCONST=0`, `PS3_FRAMEGEN_VPCONST_ROWVEC=1`).
 
 ### Diagnostics
 
@@ -437,9 +477,12 @@ Frame times: `PS3_FTRACE=<start s>:<seconds>:<file>` records a timeline
 p50/p95/p99/max and the share of frames over 1.5x and 2x a 30 fps frame;
 the toolkit's `tools/ftrace_report.py` says what each thread did per frame.
 
-For a headless run through the menus, point `PS3_HDD0_ROOT=<empty dir>` at a
-fresh folder: an existing save adds "Continue" to the menu and breaks the
-scripted pad.
+With a save present the menu opens on Continue, so the script above loads
+the save instead. For New Game, use a fresh save folder, which also keeps
+your own save out of it: add `PS3_GAMEDATA_ROOT=<empty dir>
+PS3_HDD0_ROOT=<empty dir>/dev_hdd0`. START skips the boot movies: pressed
+every 2 s from 12 s on, the menu is up in about 18 s. Probes run muted
+(`PS3_AUDIO_MUTE=0` among the variables brings the sound back).
 
 A debugger does not launch the game cleanly; attaching `lldb` to the
 running process does, and guest memory is read through the `vm_base` symbol
@@ -449,9 +492,9 @@ running process does, and guest memory is read through the `vm_base` symbol
 
 | Path | What it is |
 | --- | --- |
-| [`port/`](port/) | The port: `main.cpp` (boot, guest thread, `afro_defaults()`), `stubs.cpp` (PRX hook and overrides, empty for now), `CMakeLists.txt`, `spu/` (written by `tools/lift_spu.sh`: the lifted SPU code and `spu_workloads.c`, never committed) |
+| [`port/`](port/) | The port: `main.cpp` (boot, guest thread, `afro_defaults()`), `stubs.cpp` (PRX hook and overrides, empty for now), `glyphs.cpp` (the button prompts), `memscan.cpp` (a memory scanner, development only), `input.toml` (the default controls), `CMakeLists.txt`, `spu/` (written by `tools/lift_spu.sh`: the lifted SPU code and `spu_workloads.c`, never committed) |
 | [`launcher/`](launcher/) | The desktop app (Tauri: Rust + TypeScript); [`launcher/README.md`](launcher/README.md) |
-| [`tools/`](tools/) | `install.sh` (the launcher's one-button install), `setup.sh`, `setup_toolkit.sh`, `export_toolkit_patch.sh`, `fetch_keys.py`, `frametimes.py`, `rebuild.sh`, `build.sh`, `run.sh`, `probe.sh`, `mount.sh`, `env.sh`, `decrypt_self.py`, `lift_fmod_plugins.sh`, `lift_spu.sh`, `lift_jobs.sh`, `augment_functions.py` and `jumptables.txt` (the jump tables whose cases are lifted as functions) |
+| [`tools/`](tools/) | `install.sh` (the launcher's one-button install), `setup.sh`, `setup_toolkit.sh`, `export_toolkit_patch.sh`, `fetch_keys.py`, `frametimes.py`, `rebuild.sh`, `build.sh`, `run.sh`, `probe.sh`, `mount.sh`, `env.sh`, `decrypt_self.py`, `extract_jobs.py`, `lift_fmod_plugins.sh`, `lift_spu.sh`, `lift_jobs.sh`, `augment_functions.py` and `jumptables.txt` (the jump tables whose cases are lifted as functions) |
 | [`docs/`](docs/) | `game-manifest.md`: the disc, the executable, the engine, the imports and the SPU images; `screenshots/` |
 | [`patches/`](patches/) | The toolkit patch over ps3recomp v0.19.0 (`ae92407b`) |
 | [`ROADMAP.md`](ROADMAP.md) | Status and next steps |

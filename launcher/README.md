@@ -66,9 +66,9 @@ executable is searched for the variable's name) says to rebuild instead.
   screen (`PS3_DISPLAY`, the names from `NSScreen`), vsync (`PS3_VSYNC=0`
   when off), "Your disc's icon in the Dock" (and "Use as the app's Finder
   icon"); image quality: a profile, the internal resolution
-  (`PS3_RES_SCALE` 1.5, 2, 3 or 4; **frame generation**, experimental, passes
-  `PS3_FRAMEGEN=1`; experimental; above the window's size the
-  runtime reduces each frame with a Lanczos filter, supersampling), MetalFX upscaling
+  (`PS3_RES_SCALE` 1.5, 2, 3 or 4; experimental; above the window's size the
+  runtime reduces each frame with a Lanczos filter, supersampling), **frame
+  generation** (`PS3_FRAMEGEN=1`; experimental, off), MetalFX upscaling
   (`PS3_UPSCALE=metalfx`), FXAA or SMAA (`PS3_AA`), sharpening
   (`PS3_SHARPEN`), anisotropic filtering (`PS3_ANISO`), a gamma override
   (`PS3_DISPLAY_GAMMA`); filters: vibrance and contrast (`PS3_VIBRANCE`,
@@ -99,7 +99,8 @@ executable is searched for the variable's name) says to rebuild instead.
   the volume (`PS3_AUDIO_VOLUME`, passed below 100), mute
   (`PS3_AUDIO_MUTE=1`), the output device, picked from the
   outputs the Mac has now (`PS3_AUDIO_DEVICE`) and the ITU stereo fold-down
-  (`PS3_AUDIO_DOWNMIX=itu`); the play folder; the **saves manager** (below).
+  (`PS3_AUDIO_DOWNMIX=itu`); **assist**: the game speed
+  (`AFRO_GAME_SPEED`, 50-100, passed below 100); the play folder; the **saves manager** (below).
 - **Controls / Controles**: the bindings, one row per PS3 control and a
   column each for the keyboard, the mouse buttons and the controller: click
   a cell, then press the key, mouse button (or scroll) or controller button;
@@ -120,7 +121,9 @@ executable is searched for the variable's name) says to rebuild instead.
   the mouse camera (off in this port; `PS3_MOUSE`, `_SENS`, `_INVERT_Y`,
   `_INVERT_X`, `_DEADZONE`, `_CAPTURE`; the mouse buttons count only while
   it is on), controller vibration (`PS3_RUMBLE=0`,
-  `PS3_RUMBLE_STRENGTH`) and the **DualSense**: the adaptive triggers'
+  `PS3_RUMBLE_STRENGTH`), the **button icons** of the game's prompts
+  (`AFRO_BUTTON_ICONS=playstation|xbox|keyboard`; automatic passes nothing)
+  and the **DualSense**: the adaptive triggers'
   resistance (`PS3_PAD_ADAPTIVE`, 0 = free), the light bar (`PS3_PAD_LIGHT`,
   the port's gold by default; off = the controller's own colour) with its
   red glow on hits (`PS3_PAD_LIGHT_HIT=0`), and the gyro on the camera

@@ -7,13 +7,14 @@ Port nativo do **Afro Samurai** (PS3, disco `BLUS30264`, v01.00) para
 jogo é traduzido para C/C++ e compilado como um executável nativo, com
 gráficos em Metal. Não é um emulador.
 
-**Ele chega à gameplay, e o jogo é desenhado corretamente.** Do boot,
-pelos vídeos de logo, pelo menu principal e pelo New Game (ou Continue), a
-primeira fase roda numa janela com controle: o Afro, o Ninja Ninja e a vila
-aparecem com textura e iluminação, e a cutscene de abertura e o tutorial de
-combate rodam. Já foi jogado numa janela sem crash e roda a 30 quadros por
-segundo como o PS3, e o áudio dentro do jogo agora soa certo. Veja
-[Estado](#estado).
+**Ele chega à gameplay, e o jogo é desenhado corretamente.** O New Game roda
+a cutscene de abertura e a fase do tutorial, e o Continue carrega um save na
+vila: o Afro, o Ninja Ninja e as fases aparecem com textura e iluminação, com
+controle, numa janela. O alvo são os 30 quadros por segundo do PS3 (29,3
+medidos na vila), o áudio dentro do jogo soa certo, e um
+[launcher](#o-launcher) instala e abre o jogo. O resto da história não foi
+testado. Veja [Estado](#estado).
+
 
 | | |
 | --- | --- |
@@ -30,9 +31,9 @@ organização e as ferramentas dos outros ports do mesmo autor
 [Resistance 2](https://github.com/erikomis/resistance2-recomp)).
 
 > [!WARNING]
-> **Trabalho em andamento, no começo.** A primeira fase é jogável, mas só o
-> começo dela foi jogado, e as texturas de grama e folhagem ainda aguardam a
-> conferência visual final. Não há releases: você mesmo compila o jogo a partir do seu
+> **Trabalho em andamento.** Só a fase do tutorial e a vila foram vistas,
+> nenhum chefe foi alcançado, e as texturas de grama e folhagem ainda
+> aguardam a conferência visual final. Não há releases: você mesmo compila o jogo a partir do seu
 > disco. Só macOS com Apple silicon. O que falta está no
 > [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -43,13 +44,39 @@ organização e as ferramentas dos outros ports do mesmo autor
 
 ## Estado
 
-Em 07/11/2026: boot → heaps e construtores estáticos → SPURS e as threads do
+Em 14/11/2026: boot → heaps e construtores estáticos → SPURS e as threads do
 jogo → o save é carregado → áudio ligado → os vídeos de logo e de créditos
 (`bng.bik`, `two_headbands.bik`, `afro_credit.bik`) → o menu principal sobre
 o `background_movie.bik` → New Game ou Continue → a tela 3D de carregamento →
 a cutscene de abertura e o tutorial de combate, desenhados corretamente, com
 controle (Xbox Series X e DualSense pelo SDL). O RPCS3 rodando o mesmo disco
 foi a referência de como a cena deve ficar.
+
+O trabalho mais recente (13 e 14/11/2026):
+
+- **Um cache de vértices no motor de desenho:** a vila foi de 23,0-25,4 para
+  28,2-29,3 fps num Mac carregado por outro trabalho
+  (`PS3RECOMP_ENG_VCACHE=0` desliga). 10,6 milhões de acertos do cache
+  comparados com o resultado sem ele saíram idênticos.
+- **Texturas até 8 quadros atrasadas, corrigido:** a conferência rápida do
+  cache de texturas perdia as que o jogo atualiza aos poucos.
+- **Cada quadro apresentado uma vez:** todo flip aparecia duas vezes, o que
+  também fazia os contadores de quadros marcarem o dobro.
+- **Menu dentro do jogo e HUD** (F1, Cmd+, ou L3+R3): imagem, som, controles
+  e desempenho, mudados durante o jogo.
+- **DualSense:** gatilhos adaptativos, a barra de luz, o giroscópio na
+  câmera.
+- **Avisos de botão** que mostram letras do Xbox ou teclas quando o controle
+  em uso não é PlayStation (os quatro botões da frente).
+- **Supersampling, resolução interna 5K e geração de quadros**
+  (experimental, macOS 26 ou mais novo, desligada por padrão).
+- **Uma assistência de velocidade do jogo** (50-100%): o primeiro passo de
+  um balanceamento mais justo. O dano ainda não muda.
+- **Um teste headless de 25 minutos** na vila, andando e lutando, sem travar
+  e sem crescer a memória de GPU.
+
+A maior parte disso foi conferida com roteiros automáticos e testes, não à
+mão: veja os problemas conhecidos.
 
 As duas correções que levaram o jogo da geometria explodida a uma cena
 correta (07/11/2026):
@@ -201,9 +228,17 @@ Problemas conhecidos, sendo resolvidos:
   cutscene), mas a conferência final da grama do pátio numa sessão em janela
   está pendente. Outras texturas quebradas podem restar e ainda não foram
   reportadas: abra uma [issue](https://github.com/erikomis/afro-samurai-recomp/issues) com uma captura de tela.
-- **Só o começo da primeira fase foi jogado** (a ponte e a vila, 25
-  minutos seguidos sem parar nem vazar memória); o resto do jogo não foi
-  testado.
+- **Só a fase do tutorial (New Game) e a vila (Continue) foram vistas**, a
+  vila por 25 minutos seguidos num teste por roteiro; o resto do jogo não
+  foi testado e nenhum chefe foi alcançado. O jogo ainda não foi visto
+  gravando um checkpoint novo mais adiante.
+- **Não usados à mão:** o menu dentro do jogo, os gatilhos, a luz e o
+  giroscópio de um DualSense de verdade, os avisos com um controle Xbox de
+  verdade, a geração de quadros e o supersampling durante o jogo.
+- **A geração de quadros** borra personagens em movimento rápido e interpola
+  o HUD do jogo junto com o resto.
+- **Memória:** 1,5-1,6 GB numa luta de 9 minutos com o cache de vértices
+  ligado.
 - **O ritmo dos quadros** ainda não é uniforme: na vila, com o cache de
   vértices, 29,3 fps com p99 de 54 ms numa máquina carregada; ainda não
   medido com a máquina livre nem em outras fases.
@@ -246,7 +281,9 @@ em `/dev_hdd1`. O inventário completo está em
 
 O toolkit é o ps3recomp **v0.19.0** do upstream (`ae92407b`) mais as
 mudanças deste port (os pools de memória, o mapeador com controle, a
-resposta do primeiro save, `cellKbRead`, a fila lock-free do SPURS), que são
+resposta do primeiro save, `cellKbRead`, a fila lock-free e as cadeias de
+jobs do SPURS, o cache de vértices, as opções de imagem, o menu dentro do
+jogo com Dear ImGui, a geração de quadros, os extras do controle), que são
 genéricas e controladas por variáveis de ambiente, guardadas num patch só:
 [`patches/ps3recomp-ae92407b-afro.patch`](patches/). O
 `tools/setup_toolkit.sh` clona o upstream, faz checkout do `ae92407b` e aplica
@@ -344,11 +381,12 @@ disco até o Jogar num botão só (as Command Line Tools, as ferramentas de
 build do Homebrew, as fontes, o `tools/install.sh`: setup, stage, decrypt,
 analyse, lift, SPU, build; retoma de onde parou). **Jogar** inicia o jogo com
 o ambiente do `tools/run.sh` e as opções escolhidas (janela, tela cheia ou
-sem bordas, a tela, vsync; resolução interna até 4K (experimental), MetalFX,
+sem bordas, a tela, vsync; resolução interna até 5K (experimental), geração de quadros (experimental), MetalFX,
 FXAA/SMAA, nitidez, filtragem anisotrópica 16×, gama, vibrância, contraste,
 vinheta, granulado, LUT de cor; o cache de shaders, o skinning em paralelo; o
 idioma do console, os vídeos, volume, saída de áudio, mudo; teclado, mouse e
-controle remapeáveis, a câmera no mouse, vibração); **Parar** fecha o jogo
+controle remapeáveis, a câmera no mouse, vibração, os extras do DualSense, os
+ícones dos botões; o menu dentro do jogo; a velocidade do jogo); **Parar** fecha o jogo
 direito. Ele também tem gerenciador de saves (backups, cópias de e para o
 RPCS3, .zip), modo de depuração com captura de quadros e resumo do log, o
 log do jogo, o atalho Jogar, Adicionar à Steam, e o ícone no Dock e no jogo
@@ -382,7 +420,9 @@ dividir os saves com o `tools/run.sh`. Detalhes em
 | `SPU_RELOC_OFF=1` | deixa os 18 overlays de plugin do FMOD com o interpretador de SPU (A/B da correção do áudio) |
 | `PS3RECOMP_ENG_A2C=0` | volta a ignorar o alpha-to-coverage (`0x1D7C`), e os cartões recortados saem inteiros |
 | `GCM_ENGINE_3D_SUBCH=0` | os métodos de blit 2D voltam ao arquivo de registradores 3D (a grama perde o alpha test; o port define 1) |
-| `PS3RECOMP_ENG_TEXHASH_FULL=1` | calcula o hash das texturas inteiras a cada quadro, para testar texturas em streaming desatualizadas (não confirmado) |
+| `PS3RECOMP_ENG_TEXHASH_FULL=1` | calcula o hash das texturas inteiras a cada quadro; desnecessário desde a correção das texturas atrasadas, mantido para comparação |
+| `PS3RECOMP_ENG_TEXHASH_STATS=1` | mostra cada textura que a conferência rápida perdeu (dali em diante ela é conferida inteira em todo uso) |
+| `AFRO_PRESENT_TWICE=1` | apresenta cada flip duas vezes, como antes de 13/11/2026 (para comparação) |
 | `PS3_AUDIO_DOWNMIX=itu` | rebaixamento estéreo opcional da mixagem multicanal (desligado por padrão) |
 | `SPURS_JC_JOBLIST_PAR=<n>` | roda os jobs de uma JOBLIST em até n threads (o port define 4; 0 = um depois do outro) |
 | `PS3RECOMP_VTX_REMAP_HASH=1` | a deduplicação de vértices volta a usar o hash em todo draw (A/B) |
@@ -413,11 +453,14 @@ dividir os saves com o `tools/run.sh`. Detalhes em
 | `AFRO_TEXT_RO=1` | deixa o código do jogo só-leitura depois do carregamento, para uma escrita do host nele (uma cópia HLE, um DMA de SPU, uma leitura de arquivo) parar mostrando quem chamou; `AFRO_TEXT_RO_CONT=1` relata cada escritor uma vez e continua |
 | `AFRO_WRAP=<programa>` | roda o jogo dentro de um wrapper (um script de depurador) |
 
-Os sete padrões acima (`PS3_MMAPPER_TRACK`, `PS3_MAPPER_WIDE`,
-`SPU_INTERP_UNLIFTED`, `SAVEDATA_CBRESULT_STRICT` e as três chaves `SPURS_*`
-de jobs) são definidos em `afro_defaults()` no
-[`port/main.cpp`](port/main.cpp), a não ser que já estejam no ambiente; a
-`GCM_ENGINE_3D_SUBCH=1` e a `SPURS_JC_JOBLIST_PAR=4` também.
+Os padrões que a `afro_defaults()` define no [`port/main.cpp`](port/main.cpp),
+a não ser que já estejam no ambiente: `PS3_MMAPPER_TRACK=1`,
+`PS3_MAPPER_WIDE=1`, `SPU_INTERP_UNLIFTED=1`, `SAVEDATA_CBRESULT_STRICT=1`,
+`SPURS_JG_WAIT_FOREVER=1`, `SPURS_JC_EVENT_FROM_JOB=1`, `SPURS_JOB_CTX_V1=1`,
+`SPURS_JC_JOBLIST_PAR=4`, o ritmo de flip (`GCM_PREPAREFLIP_FIFO=2`,
+`GCM_FLIPCB_ONTICK=1`, `GCM_SEMA_ACQUIRE=1`, `GCM_SEMA_ACQUIRE_MS=250`),
+`GCM_ENGINE_3D_SUBCH=1` e a câmera da geração de quadros
+(`PS3_FRAMEGEN_VPCONST=0`, `PS3_FRAMEGEN_VPCONST_ROWVEC=1`).
 
 ### Diagnóstico
 
@@ -452,9 +495,12 @@ quadros, p50/p95/p99/máximo e a fração de quadros acima de 1,5x e 2x um
 quadro de 30 fps; o `tools/ftrace_report.py` do toolkit diz o que cada
 thread fez em cada quadro.
 
-Para um teste headless pelos menus, aponte `PS3_HDD0_ROOT=<pasta vazia>`
-para uma pasta nova: um save existente acrescenta "Continue" ao menu e
-quebra o controle por script.
+Com um save presente o menu abre em Continue, então o roteiro acima carrega
+o save. Para o New Game, use uma pasta de saves nova, o que também deixa o
+seu save de fora: acrescente `PS3_GAMEDATA_ROOT=<pasta vazia>
+PS3_HDD0_ROOT=<pasta vazia>/dev_hdd0`. START pula os vídeos do boot:
+apertado a cada 2 s a partir dos 12 s, o menu aparece em uns 18 s. Os testes
+rodam mudos (`PS3_AUDIO_MUTE=0` entre as variáveis traz o som de volta).
 
 Iniciar o jogo pelo depurador não funciona direito; anexar o `lldb` ao
 processo já rodando funciona, e a memória do guest é lida pelo símbolo
@@ -464,9 +510,9 @@ processo já rodando funciona, e a memória do guest é lida pelo símbolo
 
 | Caminho | O que é |
 | --- | --- |
-| [`port/`](port/) | O port: `main.cpp` (boot, thread do guest, `afro_defaults()`), `stubs.cpp` (hook de PRX e substituições, vazio por enquanto), `CMakeLists.txt`, `spu/` (gerado pelo `tools/lift_spu.sh`: o código SPU traduzido e o `spu_workloads.c`, nunca vão para o repositório) |
+| [`port/`](port/) | O port: `main.cpp` (boot, thread do guest, `afro_defaults()`), `stubs.cpp` (hook de PRX e substituições, vazio por enquanto), `glyphs.cpp` (os avisos de botão), `memscan.cpp` (um scanner de memória, só desenvolvimento), `input.toml` (os controles padrão), `CMakeLists.txt`, `spu/` (gerado pelo `tools/lift_spu.sh`: o código SPU traduzido e o `spu_workloads.c`, nunca vão para o repositório) |
 | [`launcher/`](launcher/) | O app de desktop (Tauri: Rust + TypeScript); [`launcher/README.md`](launcher/README.md) |
-| [`tools/`](tools/) | `install.sh` (a instalação em um botão do launcher), `setup.sh`, `setup_toolkit.sh`, `export_toolkit_patch.sh`, `fetch_keys.py`, `frametimes.py`, `rebuild.sh`, `build.sh`, `run.sh`, `probe.sh`, `mount.sh`, `env.sh`, `decrypt_self.py`, `lift_fmod_plugins.sh`, `lift_spu.sh`, `lift_jobs.sh`, `augment_functions.py` e `jumptables.txt` (as tabelas de salto cujos casos viram funções) |
+| [`tools/`](tools/) | `install.sh` (a instalação em um botão do launcher), `setup.sh`, `setup_toolkit.sh`, `export_toolkit_patch.sh`, `fetch_keys.py`, `frametimes.py`, `rebuild.sh`, `build.sh`, `run.sh`, `probe.sh`, `mount.sh`, `env.sh`, `decrypt_self.py`, `extract_jobs.py`, `lift_fmod_plugins.sh`, `lift_spu.sh`, `lift_jobs.sh`, `augment_functions.py` e `jumptables.txt` (as tabelas de salto cujos casos viram funções) |
 | [`docs/`](docs/) | `game-manifest.md`: o disco, o executável, o motor, os imports e as imagens SPU; `screenshots/` |
 | [`patches/`](patches/) | O patch do toolkit sobre o ps3recomp v0.19.0 (`ae92407b`) |
 | [`ROADMAP.pt-BR.md`](ROADMAP.pt-BR.md) | Estado e próximos passos |

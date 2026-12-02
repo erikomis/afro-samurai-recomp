@@ -6,7 +6,7 @@ Estado do port nativo do Afro Samurai (`BLUS30264`) para macOS/arm64 e o que
 vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 `[x]` = feito e verificado; `[ ]` = a fazer; "(em andamento)" = sendo feito.
 
-## Resumo (11/11/2026)
+## Resumo (14/11/2026)
 
 - **A gameplay é desenhada corretamente:** boot → menus → New Game ou
   Continue → a tela 3D de carregamento → a cutscene de abertura e o tutorial
@@ -34,6 +34,16 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   test, então cartões de grama e folhagem saíam como retângulos escuros.
   Agora só os subcanais 3D chegam ao motor (`GCM_ENGINE_3D_SUBCH=1`, padrão
   do port).
+- **Mais rápido de novo (14/11/2026):** um cache de vértices levou a vila
+  de 23,0-25,4 para 28,2-29,3 fps num Mac carregado por outro trabalho, e
+  cada quadro é apresentado uma vez em vez de duas.
+- **Texturas até 8 quadros atrasadas, corrigido (14/11/2026).**
+- **Opções novas (13 e 14/11/2026):** o menu dentro do jogo e o HUD,
+  DualSense, ícones dos botões, supersampling e 5K, geração de quadros
+  (experimental), a assistência de velocidade do jogo. Conferidas na maior
+  parte por roteiros e testes, não à mão.
+- **Estabilidade:** 25 minutos headless na vila sem travar; a memória de GPU
+  não cresce.
 - **Jogo mais rápido (11/11/2026):** 26,1 -> 28,9 fps nos mesmos 60 s de
   uma caminhada headless, p95 64 -> 42 ms, p99 83 -> 57 ms, quadros acima
   de 50 ms 12,4% -> 2,0%. A JOBLIST de skinning roda em quatro threads em
@@ -44,9 +54,11 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - **Bloqueio atual:** nenhum conhecido. A conferência final da grama do
   pátio está pendente, e outras texturas quebradas podem restar sem
   reporte.
-- **Próximo:** confirmar a grama a olho, procurar outros erros de
-  renderização jogando além dos primeiros minutos, e resolver os 2% de
-  quadros lentos que restam (a drenagem da FIFO e os jobs de skinning).
+- **Próximo:** jogar a história além da fase do tutorial e da vila (o dono,
+  à mão: cada bug achado vira o próximo trabalho), confirmar a grama a olho,
+  usar as opções novas à mão, e medir os tempos de quadro com o Mac livre.
+  Depois, mods e pacotes de textura, os controles de tom, telas largas, e
+  achar a vida do Afro para o balanceamento de dano.
 - **Toolkit:** ps3recomp v0.19.0 do upstream (`ae92407b`) mais as mudanças
   genéricas deste port, controladas por variáveis de ambiente, num patch só
   (`patches/ps3recomp-ae92407b-afro.patch`).
@@ -157,9 +169,11 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 
 ### Até a primeira luta
 
-- [x] New Game → a cutscene de abertura → a primeira fase, controlável: o
-  Afro atravessa a ponte, entra na vila, luta e escala (14/11/2026, teste
-  headless com o analógico para frente e os botões de ataque).
+- [x] New Game → a cutscene de abertura → a fase do tutorial, controlável
+  (14/11/2026, um teste headless numa pasta de saves nova, com o analógico
+  para frente e os botões de ataque): aparecem os avisos do golpe pesado,
+  dos combos e de chutar portas, e o Afro segue lutando. Os testes que
+  atravessam a ponte até a vila partem do Continue.
 - [ ] O visual cel-shaded e os contornos conferidos com o PS3: shaders,
   blending, depth/stencil, render targets.
 - [ ] Streaming do `ps3.psarc` com o EDGE ZLIB nos SPUs, sem engasgos.
@@ -287,7 +301,10 @@ bug do port e bug do jogo original são coisas diferentes.
 
 - [ ] 60 fps como modo experimental, só depois de mapear o que depende da
   taxa de quadros (física, animação, scripts, temporizadores, QTEs, a
-  câmera).
+  câmera). Não havia folga quando medi (13/11/2026, antes do cache de
+  vértices): com o relógio dobrado a vila chegou a 23,5 fps. A geração de
+  quadros, na seção do launcher abaixo, mostra 60 sem mexer na lógica do
+  jogo.
 
 ### Câmera e controles
 
@@ -314,7 +331,9 @@ bug do port e bug do jogo original são coisas diferentes.
   apanha) ainda não isolaram o endereço. Nenhum chefe foi alcançado neste
   port, então nada disto foi provado contra um.
 - [ ] Uma lista de golpes e feedback de combos; cutscenes puláveis onde o
-  estado depois delas for seguro de montar.
+  estado depois delas for seguro de montar. Os vídeos do boot já
+  são pulados com START (o menu em uns 18 s em vez de 85 ou mais); as
+  cutscenes dentro das fases não foram testadas.
 
 ### App para instalar e jogar (launcher)
 
@@ -351,8 +370,10 @@ bug do port e bug do jogo original são coisas diferentes.
   uma imagem maior que a janela é reduzida para ela com um filtro Lanczos
   (`PS3_DOWNSCALE=0` desliga), com as bordas preservadas e a nitidez
   depois; um passo 5K (4x). `test_metal_downscale.m`; numa janela 1280x720
-  (2560x1440 pixels) 3x e 4x rodaram a abertura a 59 fps. Ainda não visto
-  no jogo em si.
+  (2560x1440 pixels) 3x e 4x rodaram a abertura a 59 apresentações
+  por segundo, medido antes da correção da apresentação dupla: cada quadro
+  contava duas vezes, então uns 30 quadros por segundo. Ainda não visto no
+  jogo em si.
 - [x] Geração de quadros (14/11/2026, `PS3_FRAMEGEN=1`, experimental,
   desligada por padrão, macOS 26+), dos ports de inFAMOUS 2 e Resistance 2:
   o MetalFX cria uma imagem entre cada dois quadros do jogo e a tela mostra

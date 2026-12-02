@@ -6,7 +6,7 @@ Status of the native Afro Samurai (`BLUS30264`) port to macOS/arm64 and what
 comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 `[x]` = done and verified; `[ ]` = to do; "(in progress)" = being worked on.
 
-## Status at a glance (2026-11-11)
+## Status at a glance (2026-11-14)
 
 - **Gameplay renders correctly:** boot → menus → New Game or Continue → the
   3D loading screen → the opening cutscene and the combat tutorial, with
@@ -31,6 +31,15 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   3D register file, wiping the alpha-test state, so grass and foliage cards
   drew as dark rectangles. Only 3D subchannels reach the engine now
   (`GCM_ENGINE_3D_SUBCH=1`, the port default).
+- **Faster again (2026-11-14):** a vertex cache took the village from
+  23.0-25.4 to 28.2-29.3 fps on a Mac loaded by other work, and each frame
+  is presented once instead of twice.
+- **Textures shown up to 8 frames late, fixed (2026-11-14).**
+- **New options (2026-11-13/14):** the in-game menu and HUD, DualSense,
+  button icons, supersampling and 5K, frame generation (experimental), the
+  game speed assist. Checked mostly by scripts and tests, not by hand.
+- **Stability:** 25 minutes headless in the village with no hang; no GPU
+  memory growth.
 - **Faster play (2026-11-11):** 26.1 -> 28.9 fps over the same 60 s of a
   headless walk, p95 64 -> 42 ms, p99 83 -> 57 ms, frames over 50 ms 12.4%
   -> 2.0%. The skinning JOBLIST runs on four threads instead of one
@@ -39,9 +48,11 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   quits cleanly, and a 10-minute run held its memory steady.
 - **Current blocker:** none known. The final look at the courtyard grass is
   pending, and other broken textures may remain unreported.
-- **Next:** confirm the grass by eye, look for other rendering errors while
-  playing further than the first minutes, and take the last 2% of slow
-  frames (the FIFO drain and the skinning jobs).
+- **Next:** play the story beyond the tutorial level and the village (the
+  owner, by hand: every bug found becomes the next work), confirm the grass
+  by eye, try the new options by hand, and measure the frame times on an
+  idle Mac. Then mods and texture packs, the tone controls, wide screens,
+  and finding Afro's health for the damage balance.
 - **Toolkit:** upstream ps3recomp v0.19.0 (`ae92407b`) plus this port's
   generic, env-gated changes, as one patch
   (`patches/ps3recomp-ae92407b-afro.patch`).
@@ -147,10 +158,11 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 
 ### Into the first fight
 
-- [x] New Game → the opening cutscene → the first level, controllable:
-  Afro crosses the bridge, enters the village, fights and climbs
-  (2026-11-14, a headless test with the stick held forward and the attack
-  buttons).
+- [x] New Game → the opening cutscene → the tutorial level, controllable
+  (2026-11-14, a headless run in a fresh save folder with the stick held
+  forward and the attack buttons): the prompts for the heavy hit, the combos
+  and kicking doors come up, and Afro fights on. The runs that cross the
+  bridge into the village start from Continue.
 - [ ] The cel-shaded look and the outlines checked against the PS3: shaders,
   blending, depth/stencil, render targets.
 - [ ] Streaming from `ps3.psarc` with EDGE ZLIB on the SPUs, without stalls.
@@ -273,7 +285,10 @@ a port bug and a bug of the original game are different things.
 ### Frame rate
 
 - [ ] 60 fps as an experimental mode, only after mapping what is tied to the
-  frame rate (physics, animation, scripts, timers, QTEs, the camera).
+  frame rate (physics, animation, scripts, timers, QTEs, the camera). There
+  was no room for it when measured (2026-11-13, before the vertex cache):
+  with the clock doubled the village reached 23.5 fps. Frame generation, in
+  the launcher section below, shows 60 without touching the game's logic.
 
 ### Camera and controls
 
@@ -299,7 +314,9 @@ a port bug and a bug of the original game are different things.
   beaten) have not isolated the address yet. No boss has been reached in
   this port, so none of this has been tried against one.
 - [ ] A move list and combo feedback; skippable cutscenes where the state
-  after them is safe to set up.
+  after them is safe to set up. The boot movies already skip with START (the
+  menu in about 18 s instead of 85 or more); the in-level cutscenes have not
+  been tried.
 
 ### App to install and play (launcher)
 
@@ -335,8 +352,9 @@ a port bug and a bug of the original game are different things.
   a picture larger than the window is reduced into it with a Lanczos
   filter (`PS3_DOWNSCALE=0` turns it off), edges clamped, the sharpening
   after it; a 5K (4x) step. `test_metal_downscale.m`; in a 1280x720 window
-  (2560x1440 pixels) 3x and 4x ran the intro at 59 fps. Not yet looked at
-  in gameplay.
+  (2560x1440 pixels) 3x and 4x ran the intro at 59 presents a
+  second, measured before the double-present fix: each frame counted twice,
+  so about 30 frames a second. Not yet looked at in gameplay.
 - [x] Frame generation (2026-11-14, `PS3_FRAMEGEN=1`, experimental, off
   by default, macOS 26+), from the inFAMOUS 2 and Resistance 2 ports:
   MetalFX makes a picture between every two of the game's frames and the
@@ -361,7 +379,8 @@ a port bug and a bug of the original game are different things.
   a controller connected after the game started does not change the icons
   already drawn.
 - [ ] Still to bring from the other ports: mods and texture packs
-  (`PS3_MODS_DIR`), the tone controls, wide screens. (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
+  (`PS3_MODS_DIR`), the tone controls, wide screens. (The clean exit was
+  already here: `PS3_QUIT_GRACE_MS`.)
 - [ ] Signed in-place app updates (needs an updater key; `launcher/README.md`).
 
 ### Other platforms
