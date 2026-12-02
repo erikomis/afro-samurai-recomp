@@ -12,5 +12,5 @@
     "macOS"
   ],
   "toolchain": "ps3recomp",
-  "notes": "Source-only work in progress for Apple silicon Macs. The opening cutscene, combat tutorial and start of the first level have been played; the rest of the game is untested."
+  "notes": "Source-only work in progress for Apple silicon Macs. The opening cutscene, the tutorial level and the village have been seen running; the rest of the game is untested."
 }
