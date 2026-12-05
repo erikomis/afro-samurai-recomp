@@ -1138,6 +1138,11 @@ fn shell_quote(v: &str) -> String {
 /// (the runtime's range, in quarter steps), or None for native (also for
 /// anything unparsable).
 fn res_scale_value(v: &str) -> Option<String> {
+    // "auto": the runtime picks it from the screen (a build without it logs
+    // one line and stays native).
+    if v.trim() == "auto" {
+        return Some("auto".into());
+    }
     let x: f32 = v.trim().parse().ok()?;
     (x > 1.0 && x <= 4.0).then(|| format!("{}", (x * 4.0).round() / 4.0))
 }
@@ -3617,6 +3622,7 @@ mod tests {
         assert_eq!(res_scale_value("2.6").as_deref(), Some("2.5"));
         assert_eq!(res_scale_value("5"), None);
         assert_eq!(res_scale_value("1080p"), None);
+        assert_eq!(res_scale_value("auto").as_deref(), Some("auto"));
     }
 
     #[test]
