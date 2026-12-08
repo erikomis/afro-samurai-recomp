@@ -22,6 +22,13 @@
  *   ptr <ea> [back]       every word that holds an address in [ea-back, ea]
  *                         (back 0x2000): who points at this object
  *   count                 how many candidates are left
+ *   obj <vtable> [words]  the objects whose first word is that vtable (a
+ *                         class's live instances), each with its first
+ *                         [words] words (64)
+ *   objp <vtable> <off> [words]  for each such object, the one its word at
+ *                         +off points to, with its first [words] words (32)
+ *   str <text>          every copy of an ASCII string (no spaces): where a
+ *                         level path or a name lives (64 at most)
  */
 #include <cmath>
 #include <cstdint>
@@ -164,6 +171,61 @@ void run(const char* line, FILE* out)
             }
         });
         fprintf(out, "pointers: %zu%s\n", found, found >= 400 ? " (cut at 400)" : "");
+    } else if (!strcmp(cmd, "obj")) {
+        /* Every object whose first word is <vtable>, with its first [words]
+         * words (64): the live instances of one C++ class. */
+        const uint32_t vt = (uint32_t)strtoul(a1, nullptr, 16);
+        const int n = a2[0] ? atoi(a2) : 64;
+        size_t found = 0;
+        for_resident([&](uint32_t page) {
+            const uint8_t* p = vm_base + page;
+            for (size_t i = 0; i < kPage; i += 4) {
+                if (be32(p + i) != vt || found >= 16) continue;
+                const uint32_t ea = (uint32_t)(page + i);
+                fprintf(out, "object %08X\n", ea); found++;
+                for (int k = 0; k < n; k++) {
+                    const uint32_t v = be32(vm_base + ea + 4u * (uint32_t)k);
+                    fprintf(out, "  +%03X  %08X  %14.6g  %d\n", 4 * k, v, (double)as_f(v), (int32_t)v);
+                }
+            }
+        });
+        fprintf(out, "objects: %zu\n", found);
+    } else if (!strcmp(cmd, "objp")) {
+        /* objp <vtable> <off> [words]: the object each instance points to at
+         * +off (a component the class keeps by pointer), dumped. */
+        char a3[64] = "";
+        sscanf(line, "%*s %*s %*s %63s", a3);
+        const uint32_t vt = (uint32_t)strtoul(a1, nullptr, 16);
+        const uint32_t off = (uint32_t)strtoul(a2, nullptr, 16);
+        const int n = a3[0] ? atoi(a3) : 32;
+        size_t found = 0;
+        for_resident([&](uint32_t page) {
+            const uint8_t* p = vm_base + page;
+            for (size_t i = 0; i < kPage; i += 4) {
+                if (be32(p + i) != vt || found >= 8) continue;
+                const uint32_t obj = (uint32_t)(page + i), to = be32(vm_base + obj + off);
+                found++;
+                fprintf(out, "object %08X +0x%X -> %08X\n", obj, off, to);
+                if (to < 0x10000 || to >= kLimit) continue;
+                for (int k = 0; k < n; k++) {
+                    const uint32_t v = be32(vm_base + to + 4u * (uint32_t)k);
+                    fprintf(out, "  +%03X  %08X  %14.6g  %d\n", 4 * k, v, (double)as_f(v), (int32_t)v);
+                }
+            }
+        });
+        fprintf(out, "objects: %zu\n", found);
+    } else if (!strcmp(cmd, "str")) {
+        /* Every copy of an ASCII string (no spaces), e.g. a level path. */
+        const size_t len = strlen(a1);
+        size_t found = 0;
+        if (len) for_resident([&](uint32_t page) {
+            const uint8_t* p = vm_base + page;
+            for (size_t i = 0; i < kPage && found < 64; i++)
+                if (p[i] == (uint8_t)a1[0] && page + i + len <= kLimit && !memcmp(p + i, a1, len)) {
+                    fprintf(out, "%08X\n", (uint32_t)(page + i)); found++;
+                }
+        });
+        fprintf(out, "strings: %zu\n", found);
     } else {
         fprintf(out, "unknown command\n");
     }
