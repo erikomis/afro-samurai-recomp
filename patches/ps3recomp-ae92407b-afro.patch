@@ -13157,6 +13157,50 @@ index 37e37454..dcd4a947 100644
            } }
        else fprintf(stderr, "[fs] open '%s' -> fd %d\n", gpath, fd); }
      if (ps3_env_once("PS3_FSLOG_BT") && strstr(gpath, ".usm")) {
+diff --git a/runtime/ppu/ppu_hle.cpp b/runtime/ppu/ppu_hle.cpp
+index 5148b384..b1e509be 100644
+--- a/runtime/ppu/ppu_hle.cpp
++++ b/runtime/ppu/ppu_hle.cpp
+@@ -310,6 +310,39 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
+           }
+       } }
+ 
++    /* HLE_BT_NAME=<name|0xNID>[,..]: the guest stack of every call to those
++     * imports (HLE_BT_MAX, default 20, calls in all). Who in the title calls
++     * an import: a rumble on a hit leads to the damage code, a save to the
++     * checkpoint code. */
++    { static int n_want = -1;
++      static uint32_t want[16];
++      static int left;
++      if (n_want < 0) {
++          int n = 0;
++          const char* e = getenv("HLE_BT_NAME");
++          if (e && *e) {
++              char buf[512]; snprintf(buf, sizeof buf, "%s", e);
++              for (char* tok = strtok(buf, ","); tok && n < 16; tok = strtok(NULL, ",")) {
++                  while (*tok == ' ') tok++;
++                  want[n++] = (tok[0] == '0' && (tok[1] | 32) == 'x') ? (uint32_t)strtoul(tok, NULL, 16)
++                                                                      : ps3_compute_nid(tok);
++              }
++              const char* m = getenv("HLE_BT_MAX");
++              left = m ? atoi(m) : 20;
++          }
++          n_want = n;
++      }
++      for (int i = 0; i < n_want && ctx; i++)
++          if (want[i] == nid && __atomic_fetch_sub(&left, 1, __ATOMIC_RELAXED) > 0) {
++              extern void ppu_dump_guest_stack(ppu_context*, const char*);
++              char tag[112];
++              snprintf(tag, sizeof tag, "hle-bt nid=0x%08X tid=%llu r3=0x%llX r4=0x%llX r5=0x%llX", nid,
++                       (unsigned long long)ctx->thread_id, (unsigned long long)ctx->gpr[3],
++                       (unsigned long long)ctx->gpr[4], (unsigned long long)ctx->gpr[5]);
++              ppu_dump_guest_stack(ctx, tag);
++              break;
++          } }
++
+     /* Preserve the caller TOC (r2) across the HLE call. ELFv1 makes r2 caller-saved
+      * across a cross-module call: the glink stub does `std r2,40(r1)` before jumping and
+      * the caller does `ld r2,40(r1)` after. Our HLE import stubs (`ps3_hle_call(nid);
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
 index ea7de18a..15350a44 100644
 --- a/runtime/ppu/ppu_loader.cpp
