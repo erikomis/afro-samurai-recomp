@@ -14,6 +14,7 @@
 
 mod app_icon;
 mod input_map;
+mod mods;
 mod play_shortcut;
 mod report;
 mod saves;
@@ -156,6 +157,12 @@ pub struct Settings {
     /// AFRO_BUTTON_ICONS: "" (auto, by the controller connected), playstation,
     /// xbox or keyboard.
     pub button_icons: String,
+    /// PS3_MODS: the texture packs in use (folders in <data>/mods), first
+    /// wins when two replace the same texture. Empty: none.
+    pub mods: Vec<String>,
+    /// PS3_MODS_DUMP: the game writes every colour texture it loads as
+    /// <data>/texture-dump/<key>.png, the name a pack file takes.
+    pub mods_dump: bool,
     pub audio_mute: bool,
     pub audio_device: String,
     /// PS3_AUDIO_DOWNMIX=itu: the multichannel mix folded down to stereo
@@ -243,6 +250,8 @@ impl Default for Settings {
             audio_volume: 100,
             game_speed: 100,
             button_icons: String::new(),
+            mods: Vec::new(),
+            mods_dump: false,
             audio_mute: false,
             audio_device: String::new(),
             audio_downmix: false,
@@ -286,6 +295,16 @@ fn data_root() -> PathBuf {
     } else {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("afro-samurai-recomp")
     }
+}
+
+/// Where texture packs live (PS3_MODS_DIR): <data>/mods.
+fn mods_dir() -> PathBuf {
+    data_root().join("mods")
+}
+
+/// Where "Dump the game's textures" makes the game write them (PS3_MODS_DUMP).
+fn mods_dump_dir() -> PathBuf {
+    data_root().join("texture-dump")
 }
 
 fn settings_path() -> PathBuf {
@@ -1227,6 +1246,14 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     if matches!(s.button_icons.as_str(), "playstation" | "xbox" | "keyboard") {
         set("AFRO_BUTTON_ICONS", s.button_icons.clone());
     }
+    // Texture packs: the folder and the enabled ones, first wins; the dump.
+    if let Some(list) = mods::env_list(&s.mods) {
+        set("PS3_MODS_DIR", s_(&mods_dir()));
+        set("PS3_MODS", list);
+    }
+    if s.mods_dump {
+        set("PS3_MODS_DUMP", s_(&mods_dump_dir()));
+    }
     if s.game_speed != 100 {
         set("AFRO_GAME_SPEED", s.game_speed.clamp(50, 100).to_string());
     }
@@ -1649,6 +1676,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_FRAMEGEN_VPCONST", // frame generation
     "AFRO_GAME_SPEED",      // the game speed assist
     "AFRO_BUTTON_ICONS",    // button prompts that follow the controller
+    "PS3_MODS_DIR",         // texture packs and the texture dump
     "PS3RECOMP_MSL_CACHE",  // the shader translation cache
     "SPURS_JC_JOBLIST_PAR", // the skinning jobs on four threads
     "PS3_QUIT_GRACE_MS",    // Stop and closing the window quit the game cleanly
@@ -2704,6 +2732,22 @@ fn reveal_windows(p: &Path) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModsView {
+    dir: String,
+    dump_dir: String,
+    packs: Vec<mods::ModPack>,
+}
+
+/// The texture packs in <data>/mods (the folder is created, so "Open mods
+/// folder" always has somewhere to go).
+#[tauri::command]
+fn list_mods() -> ModsView {
+    let dir = mods_dir();
+    ModsView { packs: mods::list(&dir), dir: s(&dir), dump_dir: s(&mods_dump_dir()) }
+}
+
 /// Show a folder or file in Finder (never opens an .app: that would run it).
 #[tauri::command]
 fn reveal(path: String) -> Result<(), String> {
@@ -3189,6 +3233,7 @@ pub fn run() {
             play,
             stop_game,
             reveal,
+            list_mods,
             log_paths,
             read_game_log,
             shader_cache_info,
@@ -3299,6 +3344,15 @@ mod tests {
         assert_eq!(env(&st)["AFRO_BUTTON_ICONS"], "xbox");
         st.button_icons = "nintendo".into();
         assert!(!env(&st).contains_key("AFRO_BUTTON_ICONS"));
+        assert!(!env(&st).contains_key("PS3_MODS") && !env(&st).contains_key("PS3_MODS_DUMP"));
+        st.mods = vec!["HD UI".into(), "a,b".into(), "Warm".into()];
+        st.mods_dump = true;
+        let e = env(&st);
+        assert_eq!(e["PS3_MODS"], "HD UI,Warm");
+        assert!(e["PS3_MODS_DIR"].ends_with("afro-samurai-recomp/mods"));
+        assert!(e["PS3_MODS_DUMP"].ends_with("afro-samurai-recomp/texture-dump"));
+        st.mods.clear();
+        st.mods_dump = false;
         st.overlay = false;
         let e = env(&st);
         assert_eq!(e["PS3_OVERLAY"], "0");

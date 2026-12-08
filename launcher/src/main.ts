@@ -7,6 +7,7 @@ import { PICK_IDS, RebuildProgress, StepId } from "./progress";
 import { initSaves, refresh as refreshSaves, render as renderSaves } from "./saves";
 import { initUpdates, refreshUpdates, renderUpdates } from "./update";
 import { initLog, renderLog, showLog } from "./gamelog";
+import { initMods, refreshMods, renderMods } from "./mods";
 import { flashSaved, human } from "./ui";
 
 // ---- types shared with src-tauri/src/lib.rs (camelCase) ----------------------
@@ -58,6 +59,8 @@ export interface Settings {
   audioVolume: number;
   gameSpeed: number;
   buttonIcons: string;
+  mods: string[];
+  modsDump: boolean;
   audioMute: boolean;
   audioDevice: string;
   audioDownmix: boolean;
@@ -201,7 +204,10 @@ function showView(view: string, tab?: string) {
   document.querySelectorAll<HTMLElement>(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   document.querySelector("main")!.scrollTop = 0;
   if (view === "home") refreshStatus();
-  if (view === "graphics") refreshScreens();
+  if (view === "graphics") {
+    refreshScreens();
+    refreshMods();
+  }
   if (view === "performance") refreshShaderCache();
   if (view === "game") {
     refreshDisc();
@@ -494,6 +500,7 @@ function bindSettings() {
   bindCheck("pad-gyro-invert", "padGyroInvertY");
   bindSelect("pad-gyro-mode", "padGyroMode");
   bindSelect("button-icons", "buttonIcons");
+  bindCheck("mods-dump", "modsDump");
   bindText("pad-light", "padLight");
   bindCheck("parallel-jobs", "parallelJobs");
   bindCheck("high-priority", "highPriority");
@@ -657,6 +664,8 @@ const DEFAULTS: Partial<Settings> = {
   audioVolume: 100,
   gameSpeed: 100,
   buttonIcons: "",
+  mods: [],
+  modsDump: false,
   audioMute: false,
   audioDevice: "",
   audioDownmix: false,
@@ -702,6 +711,7 @@ function applyLang(l: Lang) {
   renderPort();
   renderDisc();
   renderControls();
+  renderMods();
   fillScreens();
   fillAudioOutputs();
   renderFeatures();
@@ -1855,6 +1865,13 @@ async function main() {
   bindSettings();
   renderStepsPick();
   initControls();
+  initMods({
+    enabled: () => settings.mods ?? [],
+    setEnabled: (names) => {
+      settings.mods = names;
+      persist();
+    },
+  });
   initLog();
   initSaves({
     keep: () => settings.saveBackupsKeep ?? 10,
