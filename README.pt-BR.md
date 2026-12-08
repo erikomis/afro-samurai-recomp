@@ -389,7 +389,8 @@ analyse, lift, SPU, build; retoma de onde parou). **Jogar** inicia o jogo com
 o ambiente do `tools/run.sh` e as opções escolhidas (janela, tela cheia ou
 sem bordas, a tela, vsync; resolução interna até 5K (experimental), geração de quadros (experimental), MetalFX,
 FXAA/SMAA, nitidez, filtragem anisotrópica 16×, gama, vibrância, contraste,
-vinheta, granulado, LUT de cor; o cache de shaders, o skinning em paralelo; o
+vinheta, granulado, LUT de cor ou predefinição, a curva de tons e a
+claridade; pacotes de textura e a extração de texturas; o cache de shaders, o skinning em paralelo; o
 idioma do console, os vídeos, volume, saída de áudio, mudo; teclado, mouse e
 controle remapeáveis, a câmera no mouse, vibração, os extras do DualSense, os
 ícones dos botões; o menu dentro do jogo; a velocidade do jogo); **Parar** fecha o jogo
@@ -445,6 +446,8 @@ dividir os saves com o `tools/run.sh`. Detalhes em
 | `AFRO_MEMSCAN=<pasta>` | desenvolvimento: um scanner da memória do jogo comandado por um arquivo (`port/memscan.cpp`), para achar onde o jogo guarda um valor |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | ampliação MetalFX até a janela, sem vsync, o modo, a tela e o tamanho da janela (Cmd+F alterna) |
 | `PS3_AA`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_VIBRANCE`, `PS3_CONTRAST`, `PS3_VIGNETTE`, `PS3_GRAIN`, `PS3_LUT` | o passe final: FXAA/SMAA, nitidez, filtragem anisotrópica, filtros de cor, um LUT no layout do ReShade |
+| `PS3_SHADOWS`, `PS3_MIDTONES`, `PS3_HIGHLIGHTS`, `PS3_CLARITY` (-1..1), `PS3_LUT_PRESET=warm\|cool\|film\|vivid` | a curva de tons (preto e branco não mexem), o contraste local, um ajuste de cor embutido |
+| `PS3_MODS=<pacote>,..`, `PS3_MODS_DIR=<pasta>`, `PS3_MODS_DUMP=<pasta>` | pacotes de textura: pastas de PNGs com o nome da chave de 16 dígitos da textura que trocam (o primeiro pacote vence, qualquer tamanho); o dump grava cada textura de cor uma vez como `<chave>.png` |
 | `PS3_AUDIO_VOLUME=0..100`, `PS3_AUDIO_MUTE=1`, `PS3_AUDIO_DEVICE=<nome>` | volume geral, mudo, o dispositivo de saída |
 | `PS3_INPUT_MAP=<input.toml>`, `PS3_INPUT_MODE`, `PS3_MOUSE*`, `PS3_RUMBLE*` | o arquivo de controles (`run.sh`: `port/input.toml`, o layout deste port), só teclado ou só controle, a câmera no mouse, vibração |
 | `PS3_PAD_ADAPTIVE=<0-8>`, `PS3_PAD_LIGHT=<RRGGBB>\|off`, `PS3_PAD_LIGHT_HIT=0`, `PS3_PAD_GYRO=<0-400>` (`_MODE=always\|l1\|l2`, `_INVERT_Y=1`), `PS3_PAD_SDL=0` | DualSense: a resistência dos gatilhos (3; o gatilho segurado treme junto com a vibração), a cor da barra de luz (`run.sh`: dourado) e o brilho vermelho nos golpes, o giroscópio somado ao analógico da câmera (desligado); `PS3_PAD_SDL=0` ignora os controles físicos |

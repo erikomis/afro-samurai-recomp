@@ -373,7 +373,8 @@ build; it resumes where it stopped). **Play** starts the game with
 `tools/run.sh`'s environment and the settings you chose (window, fullscreen
 or borderless, the screen, vsync; internal resolution up to 5K
 (experimental), frame generation (experimental), MetalFX, FXAA/SMAA, sharpening, 16× anisotropic filtering,
-gamma, vibrance, contrast, vignette, grain, a colour LUT; the shader cache,
+gamma, vibrance, contrast, vignette, grain, a colour LUT or preset, the tone
+curve and clarity; texture packs and the texture dump; the shader cache,
 parallel skinning; the console language, movies, volume, output device,
 mute; remappable keyboard, mouse and controller, the mouse camera, rumble, the
 DualSense's extras, the button icons; the in-game menu; the game speed);
@@ -429,6 +430,8 @@ saves with `tools/run.sh`. Details in [`launcher/README.md`](launcher/README.md)
 | `AFRO_MEMSCAN=<dir>` | development: a guest-memory scanner driven by a command file (`port/memscan.cpp`), for finding where the game keeps a value |
 | `PS3_UPSCALE=metalfx`, `PS3_VSYNC=0`, `PS3_WINDOW_MODE=fullscreen\|borderless`, `PS3_DISPLAY`, `PS3_WINDOW_SIZE` | MetalFX upscaling to the window, no vsync, the window's mode, screen and size (Cmd+F toggles) |
 | `PS3_AA`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_VIBRANCE`, `PS3_CONTRAST`, `PS3_VIGNETTE`, `PS3_GRAIN`, `PS3_LUT` | the present pass: FXAA/SMAA, sharpening, anisotropic filtering, colour filters, a ReShade-layout LUT |
+| `PS3_SHADOWS`, `PS3_MIDTONES`, `PS3_HIGHLIGHTS`, `PS3_CLARITY` (-1..1), `PS3_LUT_PRESET=warm\|cool\|film\|vivid` | the tone curve (black and white stay put), local contrast, a built-in colour grade |
+| `PS3_MODS=<pack>,..`, `PS3_MODS_DIR=<dir>`, `PS3_MODS_DUMP=<dir>` | texture packs: folders of PNGs named by the 16-digit key of the texture they replace (first pack wins, any size); the dump writes every colour texture once as `<key>.png` |
 | `PS3_AUDIO_VOLUME=0..100`, `PS3_AUDIO_MUTE=1`, `PS3_AUDIO_DEVICE=<name>` | master volume, mute, the output device |
 | `PS3_INPUT_MAP=<input.toml>`, `PS3_INPUT_MODE`, `PS3_MOUSE*`, `PS3_RUMBLE*` | the controls file (`run.sh`: `port/input.toml`, this port's layout), keyboard or controller only, the mouse camera, rumble |
 | `PS3_PAD_ADAPTIVE=<0-8>`, `PS3_PAD_LIGHT=<RRGGBB>\|off`, `PS3_PAD_LIGHT_HIT=0`, `PS3_PAD_GYRO=<0-400>` (`_MODE=always\|l1\|l2`, `_INVERT_Y=1`), `PS3_PAD_SDL=0` | DualSense: the triggers' resistance (3; a held trigger buzzes with the rumble), the light bar's colour (`run.sh`: gold) and its red glow on hits, the gyro added to the camera stick (off); `PS3_PAD_SDL=0` ignores physical controllers |

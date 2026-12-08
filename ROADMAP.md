@@ -6,7 +6,7 @@ Status of the native Afro Samurai (`BLUS30264`) port to macOS/arm64 and what
 comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 `[x]` = done and verified; `[ ]` = to do; "(in progress)" = being worked on.
 
-## Status at a glance (2026-11-14)
+## Status at a glance (2026-12-08)
 
 - **Gameplay renders correctly:** boot → menus → New Game or Continue → the
   3D loading screen → the opening cutscene and the combat tutorial, with
@@ -38,6 +38,10 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 - **New options (2026-11-13/14):** the in-game menu and HUD, DualSense,
   button icons, supersampling and 5K, frame generation (experimental), the
   game speed assist. Checked mostly by scripts and tests, not by hand.
+- **Texture packs and tone controls (2026-12-08):** `PS3_MODS` replaces
+  the game's textures with PNGs (any size) and `PS3_MODS_DUMP` writes them
+  out to edit; shadows, midtones, highlights and clarity join the picture
+  filters. Both in the launcher and the in-game menu.
 - **Stability:** 25 minutes headless in the village with no hang; no GPU
   memory growth.
 - **Faster play (2026-11-11):** 26.1 -> 28.9 fps over the same 60 s of a
@@ -51,8 +55,8 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 - **Next:** play the story beyond the tutorial level and the village (the
   owner, by hand: every bug found becomes the next work), confirm the grass
   by eye, try the new options by hand, and measure the frame times on an
-  idle Mac. Then mods and texture packs, the tone controls, wide screens,
-  and finding Afro's health for the damage balance.
+  idle Mac. Then wide screens (investigated, see Graphics) and finding
+  Afro's health for the damage balance.
 - **Toolkit:** upstream ps3recomp v0.19.0 (`ae92407b`) plus this port's
   generic, env-gated changes, as one patch
   (`patches/ps3recomp-ae92407b-afro.patch`).
@@ -280,7 +284,17 @@ a port bug and a bug of the original game are different things.
 - [x] SMAA / FXAA, anisotropic filtering and sharpening as options
   (`PS3_AA`, `PS3_ANISO`, `PS3_SHARPEN`). Still to look at: whether they
   spoil the cel shading and the outlines.
-- [ ] Ultrawide, if the camera and the HUD allow it.
+- [ ] Ultrawide, if the camera and the HUD allow it. Investigated
+  (2026-12-08), not done. The game takes its projection's aspect from a
+  table of the video modes in its data (`0x8DB100`: 16:9, then 4:3 at
+  `0x8DB108`, after the refresh rates), read once at boot and copied (a
+  read watchpoint from 5 s on, through the level load, never fired). Set
+  to 21:9 from the start (`AFRO_MEMSCAN` freeze) the bridge frame keeps
+  its width and loses height: the game holds the horizontal field of view
+  and derives the vertical one (vert-). Hor+ needs, as in inFAMOUS 2: the
+  horizontal FOV (or the copy of this aspect) found and widened, so the
+  game's culling widens with it; anamorphic render targets in the backend
+  (`PS3_RES_SCALE`'s path with x and y apart); and the HUD kept 16:9.
 
 ### Frame rate
 
@@ -378,9 +392,28 @@ a port bug and a bug of the original game are different things.
   in both modes. The shoulder buttons have not shown up in any prompt yet;
   a controller connected after the game started does not change the icons
   already drawn.
-- [ ] Still to bring from the other ports: mods and texture packs
-  (`PS3_MODS_DIR`), the tone controls, wide screens. (The clean exit was
-  already here: `PS3_QUIT_GRACE_MS`.)
+- [x] Texture packs (2026-12-08, from the Resistance port): `PS3_MODS`
+  (packs in `PS3_MODS_DIR`, first wins) replaces a texture by its content
+  (a PNG named by a 16-digit key: the texture's bytes, base format and
+  size, so it follows the texture wherever it is streamed), at any size,
+  with mips when the original has them; `PS3_MODS_DUMP=<dir>` writes every
+  colour texture once as `<key>.png` plus `textures.txt`. The launcher's
+  Graphics page lists the packs in `<data>/mods`, in order, and switches
+  the dump on. Checked headless at the main menu: 13 textures dumped; a
+  pack with the menu font in yellow and the cross button in green, both at
+  twice their size, shows them so. Afro's engine refreshes a changed
+  texture in place; a pack's image is kept out of that path
+  (`test_texture_packs` has the case).
+- [x] Tone controls (2026-12-08, from the inFAMOUS 2 port): `PS3_SHADOWS`,
+  `PS3_MIDTONES`, `PS3_HIGHLIGHTS` (a tone curve; black and white stay put)
+  and `PS3_CLARITY` (local contrast), -1..1, off at 0; live in the in-game
+  menu and in Graphics > Filters, with the built-in colour presets
+  (`PS3_LUT_PRESET`, warm / cool / film / vivid) now offered there too.
+  Checked headless at the menu, set live through the menu: shadows +1 lifts
+  the dark panel from 22 to 37 (of 255), highlights -1 takes the title text
+  from 95 to 85, white stays white.
+- [ ] Still to bring from the other ports: wide screens (see Ultrawide
+  above). (The clean exit was already here: `PS3_QUIT_GRACE_MS`.)
 - [ ] Signed in-place app updates (needs an updater key; `launcher/README.md`).
 
 ### Other platforms

@@ -6,7 +6,7 @@ Estado do port nativo do Afro Samurai (`BLUS30264`) para macOS/arm64 e o que
 vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 `[x]` = feito e verificado; `[ ]` = a fazer; "(em andamento)" = sendo feito.
 
-## Resumo (14/11/2026)
+## Resumo (08/12/2026)
 
 - **A gameplay é desenhada corretamente:** boot → menus → New Game ou
   Continue → a tela 3D de carregamento → a cutscene de abertura e o tutorial
@@ -42,6 +42,10 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   DualSense, ícones dos botões, supersampling e 5K, geração de quadros
   (experimental), a assistência de velocidade do jogo. Conferidas na maior
   parte por roteiros e testes, não à mão.
+- **Pacotes de textura e controles de tom (08/12/2026):** `PS3_MODS` troca
+  as texturas do jogo por PNGs (de qualquer tamanho) e `PS3_MODS_DUMP` as
+  grava para editar; sombras, meios-tons, realces e claridade entram nos
+  filtros de imagem. Os dois no launcher e no menu dentro do jogo.
 - **Estabilidade:** 25 minutos headless na vila sem travar; a memória de GPU
   não cresce.
 - **Jogo mais rápido (11/11/2026):** 26,1 -> 28,9 fps nos mesmos 60 s de
@@ -57,8 +61,8 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - **Próximo:** jogar a história além da fase do tutorial e da vila (o dono,
   à mão: cada bug achado vira o próximo trabalho), confirmar a grama a olho,
   usar as opções novas à mão, e medir os tempos de quadro com o Mac livre.
-  Depois, mods e pacotes de textura, os controles de tom, telas largas, e
-  achar a vida do Afro para o balanceamento de dano.
+  Depois, telas largas (investigado, ver Gráficos) e achar a vida do Afro
+  para o balanceamento de dano.
 - **Toolkit:** ps3recomp v0.19.0 do upstream (`ae92407b`) mais as mudanças
   genéricas deste port, controladas por variáveis de ambiente, num patch só
   (`patches/ps3recomp-ae92407b-afro.patch`).
@@ -295,7 +299,18 @@ bug do port e bug do jogo original são coisas diferentes.
 - [x] SMAA / FXAA, filtragem anisotrópica e nitidez como opções (`PS3_AA`,
   `PS3_ANISO`, `PS3_SHARPEN`). Falta olhar se estragam o cel shading e os
   contornos.
-- [ ] Ultrawide, se a câmera e o HUD permitirem.
+- [ ] Ultrawide, se a câmera e o HUD permitirem. Investigado (08/12/2026),
+  não feito. O jogo tira o aspecto da projeção de uma tabela dos modos de
+  vídeo nos seus dados (`0x8DB100`: 16:9, depois 4:3 em `0x8DB108`, logo
+  após as taxas de atualização), lida uma vez no boot e copiada (um
+  watchpoint de leitura a partir de 5 s, passando pelo carregamento da
+  fase, nunca disparou). Posto em 21:9 desde o início (freeze do
+  `AFRO_MEMSCAN`), o quadro da ponte mantém a largura e perde altura: o
+  jogo guarda o campo de visão horizontal e deriva o vertical (vert-).
+  Hor+ precisa, como no inFAMOUS 2: achar e alargar o FOV horizontal (ou a
+  cópia desse aspecto), para o culling do jogo alargar junto; alvos de
+  render anamórficos no backend (o caminho do `PS3_RES_SCALE` com x e y
+  separados); e o HUD mantido em 16:9.
 
 ### Taxa de quadros
 
@@ -396,9 +411,29 @@ bug do port e bug do jogo original são coisas diferentes.
   nada muda. Visto no menu (Select / Back) nos dois modos. Os botões de
   ombro ainda não apareceram em nenhum aviso; um controle ligado depois que
   o jogo abriu não troca os ícones já desenhados.
-- [ ] Ainda a trazer dos outros ports: mods e pacotes de textura
-  (`PS3_MODS_DIR`), os controles de tom, telas largas. (A saída limpa já estava aqui:
-  `PS3_QUIT_GRACE_MS`.)
+- [x] Pacotes de textura (08/12/2026, do port do Resistance): `PS3_MODS`
+  (pacotes em `PS3_MODS_DIR`, o primeiro vence) troca uma textura pelo
+  conteúdo (um PNG com o nome de uma chave de 16 dígitos: os bytes da
+  textura, o formato base e o tamanho, então ela acompanha a textura onde
+  quer que seja carregada), em qualquer tamanho, com mips quando a original
+  tem; `PS3_MODS_DUMP=<pasta>` grava cada textura de cor uma vez como
+  `<chave>.png` mais um `textures.txt`. A página Gráficos do launcher lista
+  os pacotes em `<data>/mods`, em ordem, e liga o dump. Conferido headless
+  no menu principal: 13 texturas extraídas; um pacote com a fonte do menu
+  em amarelo e o botão X em verde, os dois no dobro do tamanho, aparece
+  assim. O motor do Afro atualiza no lugar uma textura que mudou; a imagem
+  de um pacote fica fora desse caminho (`test_texture_packs` tem o caso).
+- [x] Controles de tom (08/12/2026, do port do inFAMOUS 2): `PS3_SHADOWS`,
+  `PS3_MIDTONES`, `PS3_HIGHLIGHTS` (uma curva de tons; preto e branco não
+  mexem) e `PS3_CLARITY` (contraste local), -1..1, desligados em 0; ao vivo
+  no menu do jogo e em Gráficos > Filtros, junto com as predefinições de
+  cor embutidas (`PS3_LUT_PRESET`, quente / frio / filme / vívido), que
+  agora também aparecem ali. Conferido headless no menu, mudando ao vivo
+  pelo menu: sombras +1 clareia o painel escuro de 22 para 37 (de 255),
+  realces -1 leva o texto do título de 95 para 85, o branco continua
+  branco.
+- [ ] Ainda a trazer dos outros ports: telas largas (ver Ultrawide acima).
+  (A saída limpa já estava aqui: `PS3_QUIT_GRACE_MS`.)
 - [ ] Atualização do app no lugar, assinada (precisa de uma chave do updater;
   `launcher/README.md`).
 
