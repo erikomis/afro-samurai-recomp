@@ -4855,10 +4855,10 @@ index 00000000..7f7fc126
 +#endif
 diff --git a/libs/video/ps3_overlay.mm b/libs/video/ps3_overlay.mm
 new file mode 100644
-index 00000000..d627ce06
+index 00000000..d5e1952b
 --- /dev/null
 +++ b/libs/video/ps3_overlay.mm
-@@ -0,0 +1,1560 @@
+@@ -0,0 +1,1589 @@
 +/*
 + * ps3_overlay -- the in-game menu and performance HUD (see ps3_overlay.h).
 + *
@@ -4915,6 +4915,10 @@ index 00000000..d627ce06
 +void  rsx_metal_gfx_set_grain(float v);
 +float rsx_metal_gfx_lut_strength(void);     /* -1: no PS3_LUT loaded */
 +void  rsx_metal_gfx_set_lut_strength(float v);
++float rsx_metal_gfx_curve(int zone);         /* 0 shadows, 1 midtones, 2 highlights */
++void  rsx_metal_gfx_set_curve(int zone, float v);
++float rsx_metal_gfx_clarity(void);
++void  rsx_metal_gfx_set_clarity(float v);
 +int   rsx_metal_gfx_aa(void);               /* 0 off, 1 FXAA, 2 SMAA */
 +void  rsx_metal_gfx_set_aa(int mode);
 +int   rsx_metal_gfx_aniso(void);            /* PS3_ANISO in effect (read at start) */
@@ -4974,7 +4978,8 @@ index 00000000..d627ce06
 +    V_GAMMA, V_SHARPEN, V_AA, V_ANISO, V_UPSCALE, V_VSYNC, V_WINDOW_MODE,
 +    V_VOLUME, V_RUMBLE, V_RUMBLE_STRENGTH, V_MOUSE_SENS, V_MOUSE_INVERT_X, V_MOUSE_INVERT_Y,
 +    V_HUD, V_HUD_CORNER, V_HUD_OPACITY, V_HUD_GRAPH, V_MOUSE, V_INPUT_MODE,
-+    V_VIBRANCE, V_CONTRAST, V_VIGNETTE, V_GRAIN, V_LUT_STRENGTH, V_RES_SCALE, V_N
++    V_VIBRANCE, V_CONTRAST, V_VIGNETTE, V_GRAIN, V_LUT_STRENGTH, V_RES_SCALE,
++    V_SHADOWS, V_MIDTONES, V_HIGHLIGHTS, V_CLARITY, V_N
 +};
 +static const char* const kVar[V_N] = {
 +    "PS3_DISPLAY_GAMMA", "PS3_SHARPEN", "PS3_AA", "PS3_ANISO", "PS3_UPSCALE", "PS3_VSYNC",
@@ -4983,6 +4988,7 @@ index 00000000..d627ce06
 +    "PS3_OVERLAY_HUD_OPACITY", "PS3_OVERLAY_HUD_GRAPH", "PS3_MOUSE", "PS3_INPUT_MODE",
 +    "PS3_VIBRANCE", "PS3_CONTRAST", "PS3_VIGNETTE", "PS3_GRAIN", "PS3_LUT_STRENGTH",
 +    "PS3_RES_SCALE",
++    "PS3_SHADOWS", "PS3_MIDTONES", "PS3_HIGHLIGHTS", "PS3_CLARITY",
 +};
 +/* Plain arrays: these are filled by a constructor, before C++ globals of
 + * this file would be guaranteed to exist. */
@@ -5442,6 +5448,7 @@ index 00000000..d627ce06
 +struct Ui {
 +    bool  gamma_on; float gamma; float title_gamma;
 +    float sharpen, vibrance, contrast, vignette, grain, lut;
++    float curve[3], clarity;
 +    int   aa, aniso, aniso_start, upscale, vsync, wmode, wmode_caps;
 +    int   volume;
 +    bool  rumble; int rumble_strength;
@@ -5473,6 +5480,8 @@ index 00000000..d627ce06
 +    s_ui.vignette = rsx_metal_gfx_vignette();
 +    s_ui.grain = rsx_metal_gfx_grain();
 +    s_ui.lut = rsx_metal_gfx_lut_strength();
++    for (int z = 0; z < 3; z++) s_ui.curve[z] = rsx_metal_gfx_curve(z);
++    s_ui.clarity = rsx_metal_gfx_clarity();
 +    s_ui.aniso_start = rsx_metal_gfx_aniso();
 +    s_ui.aniso = s_value[V_ANISO][0] ? atoi(s_value[V_ANISO]) : s_ui.aniso_start;
 +    { const float rs = rsx_metal_res_scale();
@@ -5507,6 +5516,10 @@ index 00000000..d627ce06
 +    case V_VIGNETTE:  rsx_metal_gfx_set_vignette(f); break;
 +    case V_GRAIN:     rsx_metal_gfx_set_grain(f); break;
 +    case V_LUT_STRENGTH: rsx_metal_gfx_set_lut_strength(f); break;
++    case V_SHADOWS:   rsx_metal_gfx_set_curve(0, f); break;
++    case V_MIDTONES:  rsx_metal_gfx_set_curve(1, f); break;
++    case V_HIGHLIGHTS: rsx_metal_gfx_set_curve(2, f); break;
++    case V_CLARITY:   rsx_metal_gfx_set_clarity(f); break;
 +    case V_AA:        rsx_metal_gfx_set_aa(!strcasecmp(t, "fxaa") ? 1 : !strcasecmp(t, "smaa") ? 2 : 0); break;
 +    case V_VOLUME:    cellAudio_host_set_volume(i); break;
 +    case V_HUD:       s_hud = i != 0; break;
@@ -5612,6 +5625,22 @@ index 00000000..d627ce06
 +        set_value(V_GRAIN, "%.2f", s_ui.grain);
 +    }
 +    env_mark(V_GRAIN);
++    /* The tone curve and local contrast (from the inFAMOUS 2 port). */
++    { const char* name[3] = { L("Shadows", "Sombras"), L("Midtones", "Meios-tons"), L("Highlights", "Realces") };
++      for (int z = 0; z < 3; z++) {
++          if (ImGui::SliderFloat(name[z], &s_ui.curve[z], -1.0f, 1.0f,
++                                 s_ui.curve[z] != 0.0f ? "%+.2f" : L("off", "desligado"))) {
++              rsx_metal_gfx_set_curve(z, s_ui.curve[z]);
++              set_value(V_SHADOWS + z, "%.2f", s_ui.curve[z]);
++          }
++          env_mark(V_SHADOWS + z);
++      } }
++    if (ImGui::SliderFloat(L("Clarity", "Claridade"), &s_ui.clarity, -1.0f, 1.0f,
++                           s_ui.clarity != 0.0f ? "%+.2f" : L("off", "desligada"))) {
++        rsx_metal_gfx_set_clarity(s_ui.clarity);
++        set_value(V_CLARITY, "%.2f", s_ui.clarity);
++    }
++    env_mark(V_CLARITY);
 +    if (s_ui.lut >= 0.0f) {
 +        if (ImGui::SliderFloat(L("Colour LUT strength", "Força da LUT de cor"), &s_ui.lut, 0.0f, 1.0f, "%.2f")) {
 +            rsx_metal_gfx_set_lut_strength(s_ui.lut);
@@ -8449,7 +8478,7 @@ index b6bf0704..3a205306 100644
   * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
   * half float and X32/W32Z32Y32X32 use a 32-bit float. */
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index 0ba88a8c..17380d7c 100644
+index 0ba88a8c..8d37b031 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,8 +52,44 @@
@@ -8960,7 +8989,7 @@ index 0ba88a8c..17380d7c 100644
  static id<MTLSamplerState>        s_eng_point_sampler;
  static id<MTLSamplerState>        s_eng_linear_sampler;   /* FXAA's taps */
  /* Rectangle clears (eng_encode_clear_rect): a colour pipeline per target
-@@ -2679,6 +3066,31 @@ static void release_surfaces(void)
+@@ -2679,6 +3066,41 @@ static void release_surfaces(void)
  static MTLPixelFormat             s_eng_smaa_blend_fmt;
  static id<MTLTexture>             s_eng_smaa_area, s_eng_smaa_search;
  static id<MTLTexture>             s_eng_smaa_edges, s_eng_smaa_weights, s_eng_smaa_out;
@@ -8976,14 +9005,24 @@ index 0ba88a8c..17380d7c 100644
 + *   PS3_LUT_STRENGTH=0..1  how much of the LUT is mixed in (1)
 + *   PS3_VIGNETTE=0..1      darker corners; 0 off
 + *   PS3_GRAIN=0..1         film grain; 0 off
++ *   PS3_SHADOWS, PS3_MIDTONES, PS3_HIGHLIGHTS=-1..1  a tone curve: each
++ *                          raises (or lowers) its third of the range by up
++ *                          to 0.1; black and white stay put and the curve
++ *                          stays monotonic; 0 off
++ *   PS3_CLARITY=-1..1      local contrast: the luminance minus a wide blur
++ *                          of it, added back toward the midtones; negative
++ *                          softens; 0 off
 + * Any of them on, the present uses eng_present_post_fs (a library of its
-+ * own, built then), which applies sharpening, vibrance, contrast, the LUT,
-+ * the vignette and the grain in that order, before the video out's gamma. */
++ * own, built then), which applies sharpening, clarity, the tone curve,
++ * vibrance, contrast, the LUT, the vignette and the grain in that order,
++ * before the video out's gamma. (From the inFAMOUS 2 port's present.) */
 +static int   s_eng_post_read;
 +static int   s_eng_post_on;            /* a filter below is on */
 +static float s_eng_vignette;           /* 0 = off */
 +static float s_eng_grain;              /* 0 = off */
 +static float s_eng_lut_strength = 1.0f;
++static float s_eng_shadows, s_eng_midtones, s_eng_highlights;   /* 0 = off, -1..1 */
++static float s_eng_clarity;            /* 0 = off, -1..1 */
 +static id<MTLTexture> s_eng_lut;       /* the file's or the preset's */
 +static float s_eng_lut_size;
 +static int   s_eng_blit_pso_post = -1; /* which present s_eng_blit_pso is */
@@ -8992,7 +9031,7 @@ index 0ba88a8c..17380d7c 100644
  
  static float eng_sharpen_from(const char* e)
  {
-@@ -2699,8 +3111,175 @@ static float eng_contrast_from(const char* e)
+@@ -2699,8 +3121,189 @@ static float eng_contrast_from(const char* e)
      return !(v > 0.0) ? 1.0f : v < 0.5 ? 0.5f : v > 1.5 ? 1.5f : (float)v;
  }
  
@@ -9134,12 +9173,24 @@ index 0ba88a8c..17380d7c 100644
 +#endif
 +}
 +
++/* Whether any filter of eng_present_post_fs's own is on. */
++static void eng_post_on_update(void)
++{
++    s_eng_post_on = s_eng_vignette > 0.0f || s_eng_grain > 0.0f || (s_eng_lut && s_eng_lut_strength > 0.0f) ||
++                    s_eng_shadows != 0.0f || s_eng_midtones != 0.0f || s_eng_highlights != 0.0f ||
++                    s_eng_clarity != 0.0f;
++}
++
 +static void eng_post_filters_read(void)
 +{
 +    s_eng_post_read    = 1;
 +    s_eng_vignette     = eng_post_value("PS3_VIGNETTE", 0.0f, 0.0f, 1.0f);
 +    s_eng_grain        = eng_post_value("PS3_GRAIN", 0.0f, 0.0f, 1.0f);
 +    s_eng_lut_strength = eng_post_value("PS3_LUT_STRENGTH", 1.0f, 0.0f, 1.0f);
++    s_eng_shadows      = eng_post_value("PS3_SHADOWS", 0.0f, -1.0f, 1.0f);
++    s_eng_midtones     = eng_post_value("PS3_MIDTONES", 0.0f, -1.0f, 1.0f);
++    s_eng_highlights   = eng_post_value("PS3_HIGHLIGHTS", 0.0f, -1.0f, 1.0f);
++    s_eng_clarity      = eng_post_value("PS3_CLARITY", 0.0f, -1.0f, 1.0f);
 +    s_eng_lut = nil; s_eng_lut_size = 0.0f;
 +    int preset = 0;
 +    { const char* e = getenv("PS3_LUT_PRESET");
@@ -9156,10 +9207,12 @@ index 0ba88a8c..17380d7c 100644
 +    } else {
 +        eng_lut_load();
 +    }
-+    s_eng_post_on = s_eng_vignette > 0.0f || s_eng_grain > 0.0f || (s_eng_lut && s_eng_lut_strength > 0.0f);
++    eng_post_on_update();
 +    if (s_eng_post_on)
-+        fprintf(stderr, "[RSX metal] present: vignette %.2f, grain %.2f, LUT %s\n",
-+                (double)s_eng_vignette, (double)s_eng_grain, s_eng_lut ? "on" : "off");
++        fprintf(stderr, "[RSX metal] present: vignette %.2f, grain %.2f, LUT %s, curve %.2f/%.2f/%.2f, clarity %.2f\n",
++                (double)s_eng_vignette, (double)s_eng_grain, s_eng_lut ? "on" : "off",
++                (double)s_eng_shadows, (double)s_eng_midtones, (double)s_eng_highlights,
++                (double)s_eng_clarity);
 +}
 +
  static void eng_post_options(void)
@@ -9168,7 +9221,7 @@ index 0ba88a8c..17380d7c 100644
      if (s_eng_fxaa < 0) {
          const char* e = getenv("PS3_AA");
          s_eng_fxaa = (e && !strcasecmp(e, "fxaa"));
-@@ -2719,6 +3298,56 @@ static void eng_post_options(void)
+@@ -2719,6 +3322,63 @@ static void eng_post_options(void)
                  (double)s_eng_vibrance, (double)s_eng_contrast);
  }
  
@@ -9176,10 +9229,6 @@ index 0ba88a8c..17380d7c 100644
 + * The options above are read once, at the first present; the menu changes
 + * them while the game runs. ps3_overlay_render runs inside the present, on
 + * the same thread that reads them, so the setters need no lock. */
-+static void eng_post_on_update(void)
-+{
-+    s_eng_post_on = s_eng_vignette > 0.0f || s_eng_grain > 0.0f || (s_eng_lut && s_eng_lut_strength > 0.0f);
-+}
 +float rsx_metal_gfx_sharpen(void)         { eng_post_options(); return s_eng_sharpen; }
 +void  rsx_metal_gfx_set_sharpen(float v)  { eng_post_options(); s_eng_sharpen = !(v > 0.0f) ? 0.0f : v > 1.0f ? 1.0f : v; }
 +float rsx_metal_gfx_vibrance(void)        { eng_post_options(); return s_eng_vibrance; }
@@ -9193,6 +9242,17 @@ index 0ba88a8c..17380d7c 100644
 +/* -1: no PS3_LUT loaded (the strength has nothing to mix). */
 +float rsx_metal_gfx_lut_strength(void)    { eng_post_options(); return s_eng_lut ? s_eng_lut_strength : -1.0f; }
 +void  rsx_metal_gfx_set_lut_strength(float v) { eng_post_options(); s_eng_lut_strength = !(v > 0.0f) ? 0.0f : v > 1.0f ? 1.0f : v; eng_post_on_update(); }
++/* The tone curve: zone 0 shadows, 1 midtones, 2 highlights; and clarity. */
++static float eng_unit(float v) { return !(v == v) ? 0.0f : v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v; }
++float rsx_metal_gfx_curve(int zone)       { eng_post_options(); return zone == 0 ? s_eng_shadows : zone == 1 ? s_eng_midtones : s_eng_highlights; }
++void  rsx_metal_gfx_set_curve(int zone, float v)
++{
++    eng_post_options();
++    *(zone == 0 ? &s_eng_shadows : zone == 1 ? &s_eng_midtones : &s_eng_highlights) = eng_unit(v);
++    eng_post_on_update();
++}
++float rsx_metal_gfx_clarity(void)         { eng_post_options(); return s_eng_clarity; }
++void  rsx_metal_gfx_set_clarity(float v)  { eng_post_options(); s_eng_clarity = eng_unit(v); eng_post_on_update(); }
 +/* 0 off, 1 FXAA, 2 SMAA (a pass that fails to build turns itself off). */
 +int   rsx_metal_gfx_aa(void)              { eng_post_options(); return s_eng_fxaa ? 1 : s_eng_smaa ? 2 : 0; }
 +void  rsx_metal_gfx_set_aa(int mode)      { eng_post_options(); s_eng_fxaa = mode == 1; s_eng_smaa = mode == 2; }
@@ -9225,7 +9285,7 @@ index 0ba88a8c..17380d7c 100644
  static NSString* const kEngHelperMSL = @
  "#include <metal_stdlib>\n"
  "using namespace metal;\n"
-@@ -2879,6 +3508,77 @@ static void eng_post_options(void)
+@@ -2879,6 +3539,107 @@ static void eng_post_options(void)
  "    return src.read(uint2(i.pos.xy));\n"   /* 1:1, top-left region */
  "}\n";
  
@@ -9246,7 +9306,8 @@ index 0ba88a8c..17380d7c 100644
 +"    return o;\n"
 +"}\n"
 +"struct PresentPostP { float gamma; float sharp; float2 px; float vib; float con; float vig;\n"
-+"                      float grain; float time; float lsz; float lamt; float pad; };\n"
++"                      float grain; float time; float lsz; float lamt; float pad;\n"
++"                      float csh; float cmid; float chi; float cla; };\n"
 +"fragment float4 eng_present_post_fs(BOut i [[stage_in]],\n"
 +"                                    texture2d<float> src [[texture(0)]],\n"
 +"                                    sampler s [[sampler(0)]],\n"
@@ -9272,6 +9333,35 @@ index 0ba88a8c..17380d7c 100644
 +"        float3 amp = sqrt(saturate(min(mn, 2.0 - mx) / max(mx, 1e-5)));\n"
 +"        float3 w = amp * (-1.0 / mix(8.0, 5.0, saturate(p.sharp)));\n"
 +"        c.rgb = saturate((b * w + l * w + r * w + h * w + e) / (1.0 + 4.0 * w));\n"
++"    }\n"
++/* Clarity: the luminance minus a wide blur of it (two rings of 8 bilinear
++ * taps, ~1.1% and ~0.55% of the picture height), added back weighted toward
++ * the midtones and clamped, so edges between large shapes gain contrast
++ * without halos round the brightest and darkest parts. */
++"    if (p.cla != 0.0) {\n"
++"        const float3 W = float3(0.2126, 0.7152, 0.0722);\n"
++"        float2 rr = float2(0.011 * p.px.x / p.px.y, 0.011);\n"
++"        float l0 = dot(saturate(c.rgb), W), acc = l0 * 0.5, wsum = 0.5;\n"
++"        for (int k = 0; k < 8; k++) {\n"
++"            float a = float(k) * 0.785398 + 0.392699;\n"
++"            float2 d = float2(cos(a), sin(a)) * rr;\n"
++"            acc += dot(saturate(src.sample(ls, i.uv + d).rgb), W) * 0.6;\n"
++"            acc += dot(saturate(src.sample(ls, i.uv + d * 0.5).rgb), W);\n"
++"            wsum += 1.6;\n"
++"        }\n"
++"        float det = clamp(l0 - acc / wsum, -0.15, 0.15);\n"
++"        float mid = saturate(1.0 - abs(l0 * 2.0 - 1.0));\n"
++"        c.rgb = saturate(c.rgb + det * p.cla * 1.25 * (0.35 + 0.65 * mid));\n"
++"    }\n"
++/* The tone curve: three bumps that are zero at black and white (so neither
++ * moves), peaking at 0.25, 0.5 and 0.75; at +-1 each shifts its zone by 0.1
++ * and the curve stays monotonic. */
++"    if (p.csh != 0.0 || p.cmid != 0.0 || p.chi != 0.0) {\n"
++"        float3 x = saturate(c.rgb), y = 1.0 - x;\n"
++"        float3 ws = 9.4815 * x * y * y * y;\n"
++"        float3 wm = 16.0 * x * x * y * y;\n"
++"        float3 wh = 9.4815 * x * x * x * y;\n"
++"        c.rgb = saturate(x + 0.1 * (p.csh * ws + p.cmid * wm + p.chi * wh));\n"
 +"    }\n"
 +"    if (p.vib != 0.0) {\n"
 +"        float y = dot(c.rgb, float3(0.299, 0.587, 0.114));\n"
@@ -9303,7 +9393,7 @@ index 0ba88a8c..17380d7c 100644
  /* depth_as_color's passes. Their own library: they need 64-bit integers, and
   * a device that cannot build it loses only this path, not the helpers above.
   * The value is round(d * (2^bits - 1)) taken exactly, as the engine's
-@@ -2914,6 +3614,45 @@ static void eng_post_options(void)
+@@ -2914,6 +3675,45 @@ static void eng_post_options(void)
  "    return float4(float(eng_depth_round(src.read(uint2(i.pos.xy)), 16u)) / 65535.0, 0.0, 0.0, 1.0);\n"
  "}\n";
  
@@ -9349,7 +9439,7 @@ index 0ba88a8c..17380d7c 100644
  static u32 eng_obj_add(id<MTLTexture> t)
  {
      if (!t) return 0;
-@@ -2925,6 +3664,7 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2925,6 +3725,7 @@ static u32 eng_obj_add(id<MTLTexture> t)
          slot = s_eng_obj_count++;
      }
      s_eng_obj[slot] = t;
@@ -9357,7 +9447,7 @@ index 0ba88a8c..17380d7c 100644
      return slot + 1;
  }
  
-@@ -2933,6 +3673,71 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2933,6 +3734,71 @@ static u32 eng_obj_add(id<MTLTexture> t)
      return (handle && handle <= s_eng_obj_count) ? s_eng_obj[handle - 1] : nil;
  }
  
@@ -9429,7 +9519,7 @@ index 0ba88a8c..17380d7c 100644
  /* Recorded commands resolve numeric handles during encoding. Do not recycle
   * a released slot until those commands have acquired their Metal resources.
   * Submitted command buffers retain the objects for the GPU's remaining work. */
-@@ -3108,6 +3913,7 @@ static void eng_shutdown(void* user)
+@@ -3108,6 +3974,7 @@ static void eng_shutdown(void* user)
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
      s_eng_obj_count = s_eng_obj_free_count = 0;
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
@@ -9437,7 +9527,7 @@ index 0ba88a8c..17380d7c 100644
      s_eng_pipe_count = s_eng_func_count = s_eng_samp_count = s_eng_view_count = 0;
      s_eng_rec_count = 0;
      s_eng_stage_buf = nil; s_eng_stage = NULL;
-@@ -3120,6 +3926,8 @@ static void eng_shutdown(void* user)
+@@ -3120,6 +3987,8 @@ static void eng_shutdown(void* user)
      s_eng_depth_pso = nil;
      s_eng_depth_color_pso[0] = s_eng_depth_color_pso[1] = nil;
      s_eng_depth_color_failed = 0;
@@ -9446,7 +9536,7 @@ index 0ba88a8c..17380d7c 100644
      for (u32 k = 0; k < s_eng_clear_pso_count; k++) s_eng_clear_pso[k].pso = nil;
      s_eng_clear_pso_count = 0;
      for (u32 k = 0; k < 4; k++) s_eng_clear_ds[k] = nil;
-@@ -3132,6 +3940,14 @@ static void eng_shutdown(void* user)
+@@ -3132,6 +4001,14 @@ static void eng_shutdown(void* user)
      s_eng_smaa_edge_pso = s_eng_smaa_weight_pso = s_eng_smaa_blend_pso = nil;
      s_eng_smaa_area = s_eng_smaa_search = nil;
      s_eng_smaa_edges = s_eng_smaa_weights = s_eng_smaa_out = nil;
@@ -9461,7 +9551,7 @@ index 0ba88a8c..17380d7c 100644
      s_eng_active = 0;
      s_eng_encoding_failed = 0;
      s_eng_checked_completed = 0;
-@@ -3232,9 +4048,10 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3232,9 +4109,10 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
  {
      (void)user;
      if (!s_dev || !w || !h) return 0;
@@ -9473,7 +9563,7 @@ index 0ba88a8c..17380d7c 100644
                                                         mipmapped:NO];
      /* PixelFormatView because a unit sampling this target wears its own
       * TEXTURE_CONTROL1 crossbar as a view swizzle. */
-@@ -3242,10 +4059,20 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3242,10 +4120,20 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
                 MTLTextureUsagePixelFormatView;
      id<MTLTexture> t = [s_dev newTextureWithDescriptor:td];
      if (!t) return 0;
@@ -9496,7 +9586,7 @@ index 0ba88a8c..17380d7c 100644
  }
  
  static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
-@@ -3268,7 +4095,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -3268,7 +4156,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
                                   swizzle:MTLTextureSwizzleChannelsMake(
                                               swizzle_sel(sel[1]), swizzle_sel(sel[2]),
                                               swizzle_sel(sel[3]), swizzle_sel(sel[0]))];
@@ -9505,7 +9595,7 @@ index 0ba88a8c..17380d7c 100644
      if (!handle) return 0;
      s_eng_view[s_eng_view_count].surface = surface;
      s_eng_view[s_eng_view_count].remap   = remap;
-@@ -3291,7 +4118,8 @@ static u32 eng_color_snapshot(void* user, u32 surface)
+@@ -3291,7 +4179,8 @@ static u32 eng_color_snapshot(void* user, u32 surface)
                           width:[src width] height:[src height] mipmapped:NO];
      td.storageMode = MTLStorageModePrivate;
      td.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
@@ -9515,7 +9605,7 @@ index 0ba88a8c..17380d7c 100644
      if (!copy) { s_eng_dropped++; return 0; }
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
      memset(r, 0, sizeof *r);
-@@ -3307,21 +4135,21 @@ static u32 eng_depth_target_create(void* user, u32 w, u32 h)
+@@ -3307,21 +4196,21 @@ static u32 eng_depth_target_create(void* user, u32 w, u32 h)
      if (!s_dev || !w || !h) return 0;
      MTLTextureDescriptor* td =
          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTL_DEPTH_FORMAT
@@ -9541,7 +9631,7 @@ index 0ba88a8c..17380d7c 100644
      if (!eng_obj(depth) || !s_eng_helper_lib) return 0;
      if (s_eng_rec_count >= ENG_MAX_RECORDS) { s_eng_dropped++; return 0; }
      if (!s_eng_depth_pso) {
-@@ -3342,7 +4170,7 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -3342,7 +4231,7 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                                             width:w height:h
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -9550,7 +9640,7 @@ index 0ba88a8c..17380d7c 100644
      if (!dst) return 0;
  
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
-@@ -3353,12 +4181,47 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -3353,12 +4242,47 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
      return dst;
  }
  
@@ -9599,7 +9689,7 @@ index 0ba88a8c..17380d7c 100644
          return 0;
      if (s_eng_rec_count >= ENG_MAX_RECORDS) { s_eng_dropped++; return 0; }
      static const MTLPixelFormat formats[2] = { MTLPixelFormatRGBA8Unorm, MTLPixelFormatR16Unorm };
-@@ -3427,6 +4290,22 @@ static u32 eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
+@@ -3427,6 +4351,22 @@ static u32 eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
      return fn;
  }
  
@@ -9622,7 +9712,7 @@ index 0ba88a8c..17380d7c 100644
  static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
                                 const rsx_be_render_state* rs,
                                 const rsx_vertex_layout_plan* layout,
-@@ -3438,10 +4317,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -3438,10 +4378,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!rt_count) rt_count = 1;
      if (rt_count > RSX_BE_MAX_COLOR_TARGETS) rt_count = RSX_BE_MAX_COLOR_TARGETS;
      if (s_eng_pipe_count >= ENG_MAX_PIPES) return 0;
@@ -9636,7 +9726,7 @@ index 0ba88a8c..17380d7c 100644
  
      /* Attribute index is the layout SLOT, not the guest's ATTRn number.
       * glslang numbers an HLSL input struct's members in DECLARATION order --
-@@ -3522,6 +4404,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -3522,6 +4465,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
                  [[err localizedDescription] UTF8String]);
          return 0;
      }
@@ -9650,7 +9740,7 @@ index 0ba88a8c..17380d7c 100644
  
      /* Depth and stencil are pipeline state in D3D12 and an encoder object in
       * Metal, so the engine's render state splits here rather than upstream. */
-@@ -3705,6 +4594,12 @@ static void eng_bind_vertex_textures(void* user, const u32* textures,
+@@ -3705,6 +4655,12 @@ static void eng_bind_vertex_textures(void* user, const u32* textures,
  static void eng_set_viewport(void* user, float x, float y, float w, float h)
  {
      (void)user;
@@ -9663,7 +9753,7 @@ index 0ba88a8c..17380d7c 100644
      s_eng_pending.vp[0] = x; s_eng_pending.vp[1] = y;
      s_eng_pending.vp[2] = w; s_eng_pending.vp[3] = h;
  }
-@@ -3712,6 +4607,15 @@ static void eng_set_viewport(void* user, float x, float y, float w, float h)
+@@ -3712,6 +4668,15 @@ static void eng_set_viewport(void* user, float x, float y, float w, float h)
  static void eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
  {
      (void)user;
@@ -9679,7 +9769,7 @@ index 0ba88a8c..17380d7c 100644
      s_eng_pending.sc[0] = x; s_eng_pending.sc[1] = y;
      s_eng_pending.sc[2] = w; s_eng_pending.sc[3] = h;
  }
-@@ -3793,6 +4697,15 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -3793,6 +4758,15 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
   * load action, which would clear the whole attachment. */
  static void eng_clear_rect_into(EngRecord* r, u32 x, u32 y, u32 w, u32 h)
  {
@@ -9695,7 +9785,7 @@ index 0ba88a8c..17380d7c 100644
      r->sc[0] = x; r->sc[1] = y;
      r->sc[2] = w; r->sc[3] = h;
  }
-@@ -4055,8 +4968,12 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -4055,8 +5029,12 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              id<MTLTexture> src = eng_obj(r->depth);
              id<MTLTexture> dst = eng_obj(r->resolve_dst);
              /* The destination's format names the conversion. */
@@ -9709,7 +9799,7 @@ index 0ba88a8c..17380d7c 100644
              if (!src || !pso) { s_eng_encoding_failed = 1; continue; }
              MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
              rp.colorAttachments[0].texture     = dst;
-@@ -4067,6 +4984,7 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -4067,6 +5045,7 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              s_ft_resolves++;
              [e setRenderPipelineState:pso];
              [e setFragmentTexture:src atIndex:0];
@@ -9717,7 +9807,7 @@ index 0ba88a8c..17380d7c 100644
              [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
              [e endEncoding];
              continue;
-@@ -4399,6 +5317,143 @@ static int eng_smaa_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst, id<MTLRend
+@@ -4399,6 +5378,143 @@ static int eng_smaa_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst, id<MTLRend
      return s_eng_smaa_out;
  }
  
@@ -9861,7 +9951,7 @@ index 0ba88a8c..17380d7c 100644
  /* Put a surface on the drawable. A straight blit would need matching formats
   * and sizes; a full-screen sample needs neither, and the guest's surfaces are
   * routinely a different size from the window.
-@@ -4414,10 +5469,55 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4414,10 +5530,55 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
      eng_post_options();
      if (s_eng_fxaa) { id<MTLTexture> t = eng_fxaa(cb, src); if (t) src = t; }
      else if (s_eng_smaa) { id<MTLTexture> t = eng_smaa(cb, src); if (t) src = t; }
@@ -9920,7 +10010,7 @@ index 0ba88a8c..17380d7c 100644
          pd.colorAttachments[0].pixelFormat = [dst pixelFormat];
          NSError* err = nil;
          s_eng_blit_pso = [s_dev newRenderPipelineStateWithDescriptor:pd error:&err];
-@@ -4427,6 +5527,7 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4427,6 +5588,7 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
              return;
          }
          s_eng_blit_pso_fmt = [dst pixelFormat];
@@ -9928,7 +10018,7 @@ index 0ba88a8c..17380d7c 100644
      }
      MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
      rp.colorAttachments[0].texture     = dst;
-@@ -4445,17 +5546,36 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4445,17 +5607,38 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
      [e setViewport:(MTLViewport){floor((dw - vw) * 0.5), floor((dh - vh) * 0.5), vw, vh, 0.0, 1.0}];
      [e setRenderPipelineState:s_eng_blit_pso];
      [e setFragmentTexture:src atIndex:0];
@@ -9958,12 +10048,14 @@ index 0ba88a8c..17380d7c 100644
 +          /* The filters; the grain moves each frame. The LUT slot is bound
 +           * either way (to the source when there is no LUT, unread). */
 +          static unsigned frame;
-+          const struct { float gamma, sharp, px[2], vib, con, vig, grain, time, lsz, lamt, pad; } p = {
++          const struct { float gamma, sharp, px[2], vib, con, vig, grain, time, lsz, lamt, pad,
++                         csh, cmid, chi, cla; } p = {
 +              cellAvconfExt_display_gamma(), s_eng_sharpen,
 +              { 1.0f / (float)[src width], 1.0f / (float)[src height] },
 +              s_eng_vibrance, s_eng_contrast, s_eng_vignette, s_eng_grain,
 +              s_eng_grain > 0.0f ? (float)(++frame & 1023u) : 0.0f,
-+              s_eng_lut_size, s_eng_lut ? s_eng_lut_strength : 0.0f, 0.0f };
++              s_eng_lut_size, s_eng_lut ? s_eng_lut_strength : 0.0f, 0.0f,
++              s_eng_shadows, s_eng_midtones, s_eng_highlights, s_eng_clarity };
 +          [e setFragmentBytes:&p length:sizeof p atIndex:0];
 +          [e setFragmentTexture:s_eng_lut ? s_eng_lut : src atIndex:1];
 +          [e setFragmentSamplerState:s_eng_linear_sampler atIndex:1];
@@ -9971,7 +10063,7 @@ index 0ba88a8c..17380d7c 100644
      [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
      [e endEncoding];
  }
-@@ -4470,15 +5590,27 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4470,15 +5653,27 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
   * in-flight semaphore instead, the same bound the vtable path uses, because
   * waiting on every frame is the one pattern where a driver cannot hide its
   * encoding work. */
@@ -9999,7 +10091,7 @@ index 0ba88a8c..17380d7c 100644
          { const uint64_t w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
            if (windowed_present) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
            if (w0 && windowed_present) { const uint64_t w1 = ps3_ft_now();
-@@ -4487,6 +5619,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4487,6 +5682,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              if (s_headless) {
                  dst = s_offscreen;
              } else if (s_host) {
@@ -10007,7 +10099,7 @@ index 0ba88a8c..17380d7c 100644
                  host_slot = host_acquire();
                  if (host_slot < 0) {       /* every surface busy; skip */
                      dispatch_semaphore_signal(s_inflight);
-@@ -4502,6 +5635,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4502,6 +5698,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
                      s_layer.drawableSize = CGSizeMake((CGFloat)ww, (CGFloat)wh);
                      fprintf(stderr, "[RSX metal] drawable %ux%u (window)\n", ww, wh);
                  }
@@ -10015,7 +10107,7 @@ index 0ba88a8c..17380d7c 100644
                  drawable = [s_layer nextDrawable];
                  if (!drawable) {           /* compositor is busy; skip */
                      dispatch_semaphore_signal(s_inflight);
-@@ -4511,6 +5645,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4511,6 +5708,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }
          }
  
@@ -10023,7 +10115,7 @@ index 0ba88a8c..17380d7c 100644
          id<MTLBuffer> stage = s_eng_stage_used ? s_eng_stage_buf : nil;
          id<MTLCommandBuffer> cb = [s_queue commandBuffer];
          if (!cb || (s_eng_stage_used && !stage)) {
-@@ -4522,7 +5657,28 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4522,7 +5720,28 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
          const uint64_t ft_e0 = PS3_FT_ON() ? ps3_ft_now() : 0;
          const u32 ft_nrec = s_eng_rec_count;
          eng_encode_records(cb, stage);
@@ -10053,7 +10145,7 @@ index 0ba88a8c..17380d7c 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
          if (ft_e0) ps3_ft_span(PS3_FT_GPU_ENCODE, 0, present_dst ? 1u : 0u, ft_nrec, ft_e0, ps3_ft_now());
          if (windowed_present) {
-@@ -4535,6 +5691,8 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4535,6 +5754,8 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              eng_stage_hand_off(cb, stage);
              [cb commit];
@@ -10062,7 +10154,7 @@ index 0ba88a8c..17380d7c 100644
          } else {
              const uint64_t ft_w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
              eng_stage_hand_off(cb, stage);
-@@ -4549,6 +5707,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4549,6 +5770,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
                      ps3_ft_span(PS3_FT_GPU_EXEC, s_ft_passes, s_ft_resolves | (s_ft_copies << 16),
                                  present_dst ? 1u : 0u, w1 - (uint64_t)(gpu_s * 1e9), w1);
              }
@@ -10078,7 +10170,7 @@ index 0ba88a8c..17380d7c 100644
              s_eng_checked_completed = [cb status] == MTLCommandBufferStatusCompleted &&
                                        ![cb error] && !s_eng_dropped && !s_eng_encoding_failed;
              if (!s_eng_checked_completed) s_eng_encoding_failed = 1;
-@@ -4576,7 +5743,50 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4576,7 +5806,50 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
  
  /* Opt-in readback of the game surface, useful on a locked Mac or in CI.
   * Headless submits have completed; windowed captures fence the same queue. */
@@ -10130,7 +10222,7 @@ index 0ba88a8c..17380d7c 100644
  {
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
-@@ -4595,6 +5805,17 @@ static void eng_dump_frame(id<MTLTexture> src)
+@@ -4595,6 +5868,17 @@ static void eng_dump_frame(id<MTLTexture> src)
      }
      [src getBytes:rgba bytesPerRow:w * 4
        fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
@@ -10148,7 +10240,7 @@ index 0ba88a8c..17380d7c 100644
      FILE* f = fopen(path, "wb");
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
-@@ -4618,8 +5839,19 @@ static void eng_present(void* user, u32 surface)
+@@ -4618,8 +5902,19 @@ static void eng_present(void* user, u32 surface)
      rsx_metal_backend_note_guest_frame();
      id<MTLTexture> src = eng_obj(surface);
      if (!src) { eng_encode_and_commit(nil); return; }
@@ -10169,7 +10261,7 @@ index 0ba88a8c..17380d7c 100644
  }
  
  static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
-@@ -4628,6 +5860,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -4628,6 +5923,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
      (void)user;
      id<MTLTexture> t = eng_obj(surface);
      if (!t || !out || !out_pitch || !w || !h) return;
@@ -10191,7 +10283,7 @@ index 0ba88a8c..17380d7c 100644
      if (x + w > [t width] || y + h > [t height]) return;
      const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
      [t getBytes:out bytesPerRow:out_pitch
-@@ -4639,8 +5886,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -4639,8 +5949,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
   * requested rectangle to CPU-coherent shared storage. Resolving only the ROI
   * would rescale the source and change its coordinates. Never expose bytes
   * until both the resolve and the copy have completed successfully. */
@@ -10221,7 +10313,7 @@ index 0ba88a8c..17380d7c 100644
  {
      id<MTLTexture> src = eng_obj(depth);
      if (!s_dev || !s_queue || !src || !out || !w || !h ||
-@@ -4663,8 +5931,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -4663,8 +5994,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
                                                       options:MTLResourceStorageModeShared];
          id<MTLBuffer> staging = s_eng_depth_staging;
          if (!staging || ![staging contents]) return -1;
@@ -10231,7 +10323,7 @@ index 0ba88a8c..17380d7c 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -4692,8 +5959,93 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -4692,8 +6022,93 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      }
  }
  
@@ -10325,7 +10417,7 @@ index 0ba88a8c..17380d7c 100644
      .init                 = eng_init,
      .shutdown             = eng_shutdown,
      .submit_and_wait      = eng_submit_and_wait,
-@@ -4712,6 +6064,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -4712,6 +6127,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      .color_snapshot       = eng_color_snapshot,
      .depth_as_color       = eng_depth_as_color,
      .pipeline_create      = eng_pipeline_create,
@@ -10335,7 +10427,7 @@ index 0ba88a8c..17380d7c 100644
      .pipeline_release     = eng_pipeline_release,
      .bind_targets         = eng_bind_targets,
      .bind_pipeline        = eng_bind_pipeline,
-@@ -4742,6 +6097,23 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4742,6 +6160,23 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
          s_headless = (hl && *hl && *hl != '0');
@@ -10359,7 +10451,7 @@ index 0ba88a8c..17380d7c 100644
  
          s_dev = MTLCreateSystemDefaultDevice();
          if (!s_dev) {
-@@ -4828,6 +6200,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4828,6 +6263,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          } else {
              rsx_set_backend(&s_backend_vtable);
          }
@@ -10387,7 +10479,7 @@ index 0ba88a8c..17380d7c 100644
          fprintf(stderr, "[RSX metal] %s on %s (%ux%u), guest shaders %s, %s path\n",
                  s_headless ? "headless" : s_host ? "host-surface" : "windowed",
                  [[s_dev name] UTF8String], s_width, s_height,
-@@ -4872,6 +6265,7 @@ void rsx_metal_backend_shutdown(void)
+@@ -4872,6 +6328,7 @@ void rsx_metal_backend_shutdown(void)
          free(s_verts); s_verts = NULL;
          free(s_cb); s_cb = NULL; s_cb_used = s_cb_cap = 0;
          free(s_tex_staging); s_tex_staging = NULL; s_tex_staging_cap = 0;
@@ -10395,7 +10487,7 @@ index 0ba88a8c..17380d7c 100644
          s_vert_count = s_rec_count = 0;
          s_guest_draws = s_last_guest_draws = 0;
          clear_caches();
-@@ -4885,14 +6279,25 @@ void rsx_metal_backend_shutdown(void)
+@@ -4885,14 +6342,25 @@ void rsx_metal_backend_shutdown(void)
          s_depth     = nil;
          s_queue     = nil;
          s_dev       = nil;
@@ -10421,7 +10513,7 @@ index 0ba88a8c..17380d7c 100644
      @autoreleasepool {
          for (;;) {
              NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-@@ -4913,13 +6318,26 @@ static int pump_messages_impl(void)
+@@ -4913,13 +6381,26 @@ static int pump_messages_impl(void)
                  }
                  continue;
              }
@@ -10451,7 +10543,7 @@ index 0ba88a8c..17380d7c 100644
          if (s_window) {
              NSView* v = [s_window contentView];
              const NSSize px = [v convertSizeToBacking:[v bounds].size];
-@@ -5049,6 +6467,10 @@ void rsx_metal_backend_present(void)
+@@ -5049,6 +6530,10 @@ void rsx_metal_backend_present(void)
          }
          if (enc) [enc endEncoding];
  
@@ -10462,7 +10554,7 @@ index 0ba88a8c..17380d7c 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
  
          if (s_headless) {
-@@ -5108,3 +6530,84 @@ u32 rsx_metal_backend_guest_draws(void)
+@@ -5108,3 +6593,84 @@ u32 rsx_metal_backend_guest_draws(void)
  {
      return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
  }
@@ -11748,10 +11840,10 @@ index 00000000..bcfafc1c
 +}
 diff --git a/libs/video/tests/test_metal_present_filters.m b/libs/video/tests/test_metal_present_filters.m
 new file mode 100644
-index 00000000..4da5810d
+index 00000000..98cd7031
 --- /dev/null
 +++ b/libs/video/tests/test_metal_present_filters.m
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,292 @@
 +/* The draw engine's present pass with the picture filters PS3_VIGNETTE,
 + * PS3_GRAIN, PS3_LUT / PS3_LUT_PRESET and PS3_LUT_STRENGTH: that with all of
 + * them off the present is the plain one and an exact copy, that the filter
@@ -11869,7 +11961,60 @@ index 00000000..4da5810d
 +          assert(moved > W * H / 4 && maxd <= 16 && memcmp(out, out2, sizeof out)); }
 +        s_eng_grain = 0.0f;
 +
++        /* The tone curve, on the grey column (y * 8), one zone at a time at
++         * +-1: its peak (64, 128, 192) moves by about 0.1 (25), black stays
++         * black and the column stays in order. */
++        for (int zone = 0; zone < 3; zone++)
++            for (int sign = -1; sign <= 1; sign += 2) {
++                float* const v = zone == 0 ? &s_eng_shadows : zone == 1 ? &s_eng_midtones : &s_eng_highlights;
++                *v = (float)sign;
++                eng_post_on_update();
++                assert(s_eng_post_on);
++                present(in, out);
++                const int row = 8 * (zone + 1), was = in[row * W + 26][1], now = out[row * W + 26][1];
++                printf("curve zone %d %+d: %d -> %d\n", zone, sign, was, now);
++                assert(abs(now - (was + sign * 25)) <= 2 && out[26][1] <= 1);
++                for (int y = 1; y < H; y++) assert(out[y * W + 26][1] >= out[(y - 1) * W + 26][1]);
++                *v = 0.0f;
++            }
++        eng_post_on_update();
++        assert(!s_eng_post_on);
++
++        /* Clarity: across the edge between the dull third (luma ~123) and
++         * the darker vivid one (~79) the bright side gets brighter and the
++         * dark side darker; inside the dull third nothing moves. Negative
++         * softens the edge instead. */
++        s_eng_clarity = 1.0f;
++        eng_post_on_update();
++        present(in, out);
++        { const int y = 16;
++          printf("clarity 1: edge G %u|%u (was %u|%u), inside %u (was %u)\n", out[y * W + 10][1], out[y * W + 11][1],
++                 in[y * W + 10][1], in[y * W + 11][1], out[y * W + 4][1], in[y * W + 4][1]);
++          assert(out[y * W + 10][1] > in[y * W + 10][1] && out[y * W + 11][1] < in[y * W + 11][1]);
++          assert(abs((int)out[y * W + 4][1] - (int)in[y * W + 4][1]) <= 1); }
++        s_eng_clarity = -1.0f;
++        present(in, out);
++        assert(out[16 * W + 10][1] < in[16 * W + 10][1] && out[16 * W + 11][1] > in[16 * W + 11][1]);
++        s_eng_clarity = 0.0f;
++        eng_post_on_update();
++
++        /* The menu's setters clamp and switch the filter pass on and off. */
++        rsx_metal_gfx_set_curve(1, 5.0f);
++        assert(s_eng_midtones == 1.0f && s_eng_post_on && rsx_metal_gfx_curve(1) == 1.0f);
++        rsx_metal_gfx_set_curve(1, 0.0f);
++        assert(!s_eng_post_on);
++        rsx_metal_gfx_set_clarity(-3.0f);
++        assert(s_eng_clarity == -1.0f && s_eng_post_on);
++        rsx_metal_gfx_set_clarity(0.0f);
++        assert(!s_eng_post_on);
++
 +        /* The values come from the environment, clamped. */
++        setenv("PS3_SHADOWS", "0.3", 1); setenv("PS3_HIGHLIGHTS", "-4", 1); setenv("PS3_CLARITY", "0.25", 1);
++        s_eng_post_read = 0;
++        eng_post_options();
++        assert(s_eng_post_on && fabsf(s_eng_shadows - 0.3f) < 1e-6f && s_eng_highlights == -1.0f &&
++               s_eng_midtones == 0.0f && fabsf(s_eng_clarity - 0.25f) < 1e-6f);
++        unsetenv("PS3_SHADOWS"); unsetenv("PS3_HIGHLIGHTS"); unsetenv("PS3_CLARITY");
 +        setenv("PS3_VIGNETTE", "0.4", 1); setenv("PS3_GRAIN", "7", 1);
 +        s_eng_post_read = 0;
 +        eng_post_options();
