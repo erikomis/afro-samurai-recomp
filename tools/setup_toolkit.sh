@@ -34,10 +34,43 @@ matches() {   # the checkout is at BASE and its changes are exactly the patch
     cmp -s <("$here/export_toolkit_patch.sh" --stdout "$d") "$PATCH"
 }
 
+# The checkout is BASE plus an earlier version of the patch (the sources were
+# updated since the last build): move it to the current one. Only a checkout
+# whose changes are exactly one of the patch's versions in this repository's
+# history is touched; if the move fails it is put back as it was.
+upgrade() {
+    local d=$1 root=${PATCH:h:h} rel=patches/${PATCH:t} cur old rev head ok=1
+    head=$(git -C "$d" rev-parse --verify -q HEAD) || return 1
+    [[ $head == $(git -C "$d" rev-parse --verify -q "$BASE^{commit}") ]] || return 1
+    git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || return 1
+    cur=$(mktemp -t toolkit-cur); old=$(mktemp -t toolkit-old)
+    if "$here/export_toolkit_patch.sh" --stdout "$d" > "$cur"; then
+        for rev in $(git -C "$root" log --format=%H -- "$rel"); do
+            git -C "$root" show "$rev:$rel" > "$old" 2>/dev/null || continue
+            cmp -s "$cur" "$old" || continue
+            if git -C "$d" apply --reverse --binary --whitespace=nowarn "$old"; then
+                if git -C "$d" apply --binary --whitespace=nowarn "$PATCH" && matches "$d"; then
+                    ok=0
+                else
+                    git -C "$d" reset --quiet --hard "$BASE"; git -C "$d" clean -qfd
+                    git -C "$d" apply --binary --whitespace=nowarn "$old"
+                fi
+            fi
+            break
+        done
+    fi
+    rm -f "$cur" "$old"
+    return $ok
+}
+
 if [[ -e $PS3RECOMP_DIR ]]; then
     [[ -d $PS3RECOMP_DIR/.git || -f $PS3RECOMP_DIR/.git ]] || fail "$PS3RECOMP_DIR exists and is not a git checkout; preserved"
     if matches "$PS3RECOMP_DIR"; then
         print -r -- "setup_toolkit: $PS3RECOMP_DIR is at $BASE with the port patch applied."
+        exit 0
+    fi
+    if (( ! check )) && upgrade "$PS3RECOMP_DIR"; then
+        print -r -- "setup_toolkit: $PS3RECOMP_DIR had an earlier version of the port patch; now at $BASE with the current one."
         exit 0
     fi
     fail "$PS3RECOMP_DIR differs from $BASE + the port patch; preserved.
