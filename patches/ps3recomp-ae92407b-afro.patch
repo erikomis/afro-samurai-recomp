@@ -6600,10 +6600,10 @@ index 00000000..b53d83cf
 +
 +#endif /* PS3RECOMP_PS3_OVERLAY_SETTINGS_H */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 19548e0a..bfa874ea 100644
+index 19548e0a..8cccb31d 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
-@@ -17,6 +17,9 @@
+@@ -17,12 +17,19 @@
  #include "rsx_restart_cuts.h"
  #include "rsx_tiling.h"
  #include "rsx_vertex_formats.h"
@@ -6613,15 +6613,26 @@ index 19548e0a..bfa874ea 100644
  #include "rsx_vp_decompiler.h"
  
  #include <stdio.h>
-@@ -149,6 +152,7 @@ typedef struct {
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
++#include <sys/stat.h>   /* PS3_MODS: the packs' folders, PS3_MODS_DUMP's */
++#if !defined(_WIN32)
++#include <dirent.h>
++#endif
+ #include "ps3emu/log_first.h"
+ 
+ /* Guest memory and the RSX offset resolvers, declared the way every backend
+@@ -149,6 +156,8 @@ typedef struct {
      u32 depth;                  /* slices of a 3D texture, else 1 */
      u32 levels;                 /* SET_TEXTURE_FORMAT mipmap count it was built with */
      int rewritten;              /* guest bytes rewritten by the engine itself */
 +    int full_always;            /* it changed between the sparse samples once: full hash every frame */
++    int modded;                 /* `handle` is a texture pack's image (PS3_MODS), not the guest's bytes */
  
  } eng_texture;
  
-@@ -431,6 +435,24 @@ void rsx_draw_engine_decode_render_state(const rsx_dispatch* rsx,
+@@ -431,6 +440,24 @@ void rsx_draw_engine_decode_render_state(const rsx_dispatch* rsx,
      rsx_dsp_surface sf;
      rsx_dsp_get_surface(rsx, &sf);
      rs->alpha_ref_format = sf.color_format;
@@ -6646,7 +6657,7 @@ index 19548e0a..bfa874ea 100644
      rs->rt_fp16 = sf.color_format == RSX_SURFACE_FMT_F_W16Z16Y16X16;
      rs->blend_enable = rsx_dsp_reg(rsx, M_BLEND_ENABLE) & 1;
      const u32 sfac = rsx_dsp_reg(rsx, M_BLEND_SFACTOR);
-@@ -1317,15 +1339,28 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
+@@ -1317,15 +1344,28 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
      if (rsx_tiling_active()) rsx_tiling_footprint(location, offset, span, &offset, &span);
      const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
      if (!src) { *readable = 0; return 0; }
@@ -6679,7 +6690,396 @@ index 19548e0a..bfa874ea 100644
      *readable = 1;
      return hash;
  }
-@@ -1384,6 +1419,14 @@ static int eng_staging_reserve(u32 bytes)
+@@ -1380,14 +1420,411 @@ static int eng_staging_reserve(u32 bytes)
+     return 1;
+ }
+ 
++/* ---- texture packs (PS3_MODS) ---------------------------------------------
++ * A pack is a folder of PNGs, each named by the key of the texture it
++ * replaces: 16 hex digits, then optionally anything that is not a hex digit
++ * (`3f09a1c2b4d5e6f7.png`, `3f09a1c2b4d5e6f7_logo.png`), anywhere below the
++ * folder.
++ *
++ *   PS3_MODS=<pack>,<pack>,..  the packs in use, first wins when two replace
++ *                              the same texture; each a folder name inside
++ *                              PS3_MODS_DIR, or an absolute path. Unset or
++ *                              empty: no packs (nothing below runs).
++ *   PS3_MODS_DIR=<dir>         where packs live (a launcher: <data>/mods).
++ *   PS3_MODS_DUMP=<dir>        writes every colour texture the game uploads,
++ *                              once each, as <dir>/<key>.png, the name a pack
++ *                              uses, and a line in <dir>/textures.txt (key,
++ *                              size, format, guest address). Dump, edit,
++ *                              drop the file into a pack.
++ *
++ * The key is the texture's content, not where it sits: the engine's content
++ * hash (eng_texture_content_hash, over every level of the texture as the
++ * guest stored it) mixed with its SET_TEXTURE_FORMAT base and size, so a
++ * texture streamed to another address keeps its key, and a texture the game
++ * rewrites gets a new one. Changing that hash renames every pack file.
++ *
++ * Colour textures only: those decoded to RGBA8 (A8R8G8B8, D8R8G8B8, the
++ * packed 16-bit formats) or block-compressed (DXT1/3/5). A replacement is
++ * uploaded as RGBA8 at its own size (larger is fine: a higher-resolution
++ * pack), with a box-filtered mip chain when the original has mips, and keeps
++ * the original's sampler state and channel crossbar: the PNG holds the
++ * channels as the texture stores them, so one the game reads through a
++ * remap looks remapped in the dump too, and the replacement is read the same
++ * way. A texture the game samples with unnormalised coordinates (format bit
++ * 0x40) must keep its size. Cube maps and volumes are not replaced. */
++typedef struct { u64 key; u32 path; u16 pack; u8 logged, bad; } eng_mod_entry;
++static struct {
++    int init, on;
++    eng_mod_entry* e; u32 n, cap;
++    u32* idx; u32 idx_size;              /* open addressing, entry index + 1 */
++    char* pool; u32 pool_used, pool_cap; /* file paths */
++    char pack[16][160]; u32 npacks;
++    char dump_dir[512];
++    u64* dumped; u32 dumped_n, dumped_size;
++    u32 applied;
++} s_mods;
++
++static u64 eng_texmod_key(u64 content, u32 fmt, u32 w, u32 h)
++{
++    u64 k = content ^ (((((u64)(fmt & 0x9Fu)) << 48) | ((u64)w << 24) | (u64)h) * 0x9E3779B97F4A7C15ull);
++    k ^= k >> 33; k *= 0xFF51AFD7ED558CCDull; k ^= k >> 33; k *= 0xC4CEB9FE1A85EC53ull; k ^= k >> 33;
++    return k ? k : 1u;
++}
++
++static int eng_hexval(int c)
++{
++    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
++         : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
++}
++
++/* The key a pack file's name gives, or 0. */
++static u64 eng_mod_name_key(const char* name)
++{
++    u64 k = 0;
++    for (int i = 0; i < 16; i++) {
++        const int v = eng_hexval((unsigned char)name[i]);
++        if (v < 0) return 0;
++        k = (k << 4) | (u64)v;
++    }
++    if (eng_hexval((unsigned char)name[16]) >= 0) return 0;
++    const size_t n = strlen(name);
++    if (n < 20 || name[n - 4] != '.' || (name[n - 3] | 32) != 'p' || (name[n - 2] | 32) != 'n' ||
++        (name[n - 1] | 32) != 'g') return 0;
++    return k ? k : 1u;
++}
++
++static const eng_mod_entry* eng_mod_find(u64 key)
++{
++    if (!s_mods.idx_size) return NULL;
++    for (u32 p = (u32)(key ^ (key >> 32)) & (s_mods.idx_size - 1u); s_mods.idx[p];
++         p = (p + 1) & (s_mods.idx_size - 1u))
++        if (s_mods.e[s_mods.idx[p] - 1].key == key) return &s_mods.e[s_mods.idx[p] - 1];
++    return NULL;
++}
++
++static void eng_mod_index_rebuild(void)
++{
++    u32 size = 64;
++    while (size < s_mods.n * 2u + 2u) size <<= 1;
++    u32* idx = (u32*)calloc(size, sizeof *idx);
++    if (!idx) return;
++    free(s_mods.idx);
++    s_mods.idx = idx; s_mods.idx_size = size;
++    for (u32 i = 0; i < s_mods.n; i++) {
++        u32 p = (u32)(s_mods.e[i].key ^ (s_mods.e[i].key >> 32)) & (size - 1u);
++        while (idx[p]) p = (p + 1) & (size - 1u);
++        idx[p] = i + 1;
++    }
++}
++
++/* One file of pack `pack`: kept unless an earlier pack (or an earlier file of
++ * this one) already replaces that texture. */
++static int eng_mod_add(u64 key, const char* path, u32 pack)
++{
++    if (eng_mod_find(key)) return 0;
++    const u32 len = (u32)strlen(path) + 1u;
++    if (s_mods.pool_used + len > s_mods.pool_cap) {
++        u32 cap = s_mods.pool_cap ? s_mods.pool_cap * 2u : 65536u;
++        while (cap < s_mods.pool_used + len) cap *= 2u;
++        char* np = (char*)realloc(s_mods.pool, cap);
++        if (!np) return 0;
++        s_mods.pool = np; s_mods.pool_cap = cap;
++    }
++    if (s_mods.n == s_mods.cap) {
++        const u32 cap = s_mods.cap ? s_mods.cap * 2u : 256u;
++        eng_mod_entry* ne = (eng_mod_entry*)realloc(s_mods.e, cap * sizeof *ne);
++        if (!ne) return 0;
++        s_mods.e = ne; s_mods.cap = cap;
++    }
++    memcpy(s_mods.pool + s_mods.pool_used, path, len);
++    eng_mod_entry* m = &s_mods.e[s_mods.n++];
++    memset(m, 0, sizeof *m);
++    m->key = key; m->path = s_mods.pool_used; m->pack = (u16)pack;
++    s_mods.pool_used += len;
++    if (s_mods.n * 2u + 2u > s_mods.idx_size) eng_mod_index_rebuild();
++    else {
++        u32 p = (u32)(key ^ (key >> 32)) & (s_mods.idx_size - 1u);
++        while (s_mods.idx[p]) p = (p + 1) & (s_mods.idx_size - 1u);
++        s_mods.idx[p] = s_mods.n;
++    }
++    return 1;
++}
++
++static void eng_mod_scan(const char* dir, u32 pack, int depth, u32* files, u32* shadowed)
++{
++#if !defined(_WIN32)
++    DIR* d = opendir(dir);
++    if (!d) return;
++    struct dirent* de;
++    while ((de = readdir(d)) != NULL) {
++        if (de->d_name[0] == '.') continue;
++        char path[1024];
++        snprintf(path, sizeof path, "%s/%s", dir, de->d_name);
++        struct stat st;
++        if (stat(path, &st) != 0) continue;
++        if (S_ISDIR(st.st_mode)) {
++            if (depth < 6) eng_mod_scan(path, pack, depth + 1, files, shadowed);
++            continue;
++        }
++        const u64 key = eng_mod_name_key(de->d_name);
++        if (!key) continue;
++        if (eng_mod_add(key, path, pack)) (*files)++; else (*shadowed)++;
++    }
++    closedir(d);
++#else
++    (void)dir; (void)pack; (void)depth; (void)files; (void)shadowed;
++#endif
++}
++
++#if defined(_WIN32)
++#include <direct.h>
++#define ENG_MKDIR(d) _mkdir(d)
++#else
++#define ENG_MKDIR(d) mkdir(d, 0755)
++#endif
++static void eng_mkdirs(const char* dir)
++{
++    char b[512];
++    snprintf(b, sizeof b, "%s", dir);
++    for (char* q = b + 1; *q; q++) if (*q == '/') { *q = 0; ENG_MKDIR(b); *q = '/'; }
++    ENG_MKDIR(b);
++}
++
++/* Read the knobs and index the packs, once (on the first upload). */
++static void eng_mods_init(void)
++{
++    if (s_mods.init) return;
++    s_mods.init = 1;
++    const char* dump = getenv("PS3_MODS_DUMP");
++    if (dump && *dump) {
++        if (!g.be->image_save) fprintf(stderr, "[mods] PS3_MODS_DUMP: this backend cannot write images; no dump\n");
++        else { snprintf(s_mods.dump_dir, sizeof s_mods.dump_dir, "%s", dump); eng_mkdirs(dump);
++               fprintf(stderr, "[mods] dumping colour textures to %s (<key>.png, textures.txt)\n", dump); }
++    }
++    const char* list = getenv("PS3_MODS");
++    if (!list || !*list) return;
++    if (!g.be->image_load) { fprintf(stderr, "[mods] PS3_MODS: this backend cannot read images; no texture packs\n"); return; }
++#if defined(_WIN32)
++    fprintf(stderr, "[mods] PS3_MODS: texture packs are not supported on this platform\n");
++#else
++    const char* dir = getenv("PS3_MODS_DIR");
++    const char* q = list;
++    while (*q && s_mods.npacks < 16) {
++        while (*q == ',' || *q == ' ') q++;
++        const char* e = q;
++        while (*e && *e != ',') e++;
++        const char* t = e;
++        while (t > q && t[-1] == ' ') t--;
++        if (t > q) {
++            char name[160];
++            snprintf(name, sizeof name, "%.*s", (int)(t - q), q);
++            char path[600];
++            if (name[0] == '/') snprintf(path, sizeof path, "%s", name);
++            else if (dir && *dir) snprintf(path, sizeof path, "%s/%s", dir, name);
++            else { fprintf(stderr, "[mods] pack \"%s\": PS3_MODS_DIR is not set; skipped\n", name); q = e; continue; }
++            struct stat st;
++            if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
++                fprintf(stderr, "[mods] pack \"%s\": no folder %s; skipped\n", name, path);
++            } else {
++                const u32 id = s_mods.npacks++;
++                snprintf(s_mods.pack[id], sizeof s_mods.pack[id], "%s", name);
++                u32 files = 0, shadowed = 0;
++                eng_mod_scan(path, id, 0, &files, &shadowed);
++                fprintf(stderr, "[mods] pack %u \"%s\": %u texture(s)%s", id + 1, name, files,
++                        shadowed ? "" : "\n");
++                if (shadowed) fprintf(stderr, ", %u left to an earlier pack\n", shadowed);
++            }
++        }
++        q = e;
++    }
++    s_mods.on = s_mods.n > 0;
++#endif
++}
++
++static int eng_mods_wanted(void)
++{
++    if (__builtin_expect(!s_mods.init, 0)) eng_mods_init();
++    return s_mods.on || s_mods.dump_dir[0];
++}
++
++/* Halve an RGBA8 image (box filter; an odd edge repeats its last texel). */
++static void eng_rgba_half(const u8* src, u32 w, u32 h, u8* dst, u32 nw, u32 nh)
++{
++    for (u32 y = 0; y < nh; y++)
++        for (u32 x = 0; x < nw; x++) {
++            const u32 x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : x0;
++            const u32 y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : y0;
++            const u8* a = src + ((size_t)y0 * w + x0) * 4; const u8* b = src + ((size_t)y0 * w + x1) * 4;
++            const u8* c = src + ((size_t)y1 * w + x0) * 4; const u8* d = src + ((size_t)y1 * w + x1) * 4;
++            u8* o = dst + ((size_t)y * nw + x) * 4;
++            for (int k = 0; k < 4; k++) o[k] = (u8)((a[k] + b[k] + c[k] + d[k] + 2) >> 2);
++        }
++}
++
++/* The pack's replacement for `key` as a backend texture, or 0 (none, or it
++ * cannot be used: then the original is uploaded as always). */
++static u32 eng_texmod_apply(u64 key, u32 fmt, u32 w, u32 h, u32 nlv, u32 remap)
++{
++    eng_mod_entry* m = (eng_mod_entry*)eng_mod_find(key);
++    if (!m || m->bad) return 0;
++    const char* path = s_mods.pool + m->path;
++    u8* px = NULL; u32 pw = 0, ph = 0;
++    if (!g.be->image_load(g.be->user, path, &px, &pw, &ph) || !px || !pw || !ph) {
++        fprintf(stderr, "[mods] %s: cannot read the image; the original is used\n", path);
++        free(px); m->bad = 1; return 0;
++    }
++    if (pw > 8192u || ph > 8192u) {
++        fprintf(stderr, "[mods] %s is %ux%u: at most 8192x8192; the original is used\n", path, pw, ph);
++        free(px); m->bad = 1; return 0;
++    }
++    if ((fmt & 0x40u) && (pw != w || ph != h)) {
++        fprintf(stderr, "[mods] %s is %ux%u: the game reads this texture in texels, so it must stay %ux%u;"
++                        " the original is used\n", path, pw, ph, w, h);
++        free(px); m->bad = 1; return 0;
++    }
++    u32 mips = 1;
++    if (nlv > 1) { u32 big = pw > ph ? pw : ph; while (big > 1) { big >>= 1; mips++; } }
++    const u32 handle = g.be->texture_create(g.be->user, RSX_BE_FMT_R8G8B8A8, pw, ph, mips, 1, remap, fmt);
++    if (!handle) { free(px); return 0; }
++    g.be->texture_upload(g.be->user, handle, 0, 0, pw, ph, px, pw * 4u, ph);
++    u32 cw = pw, chh = ph;
++    for (u32 lvl = 1; lvl < mips; lvl++) {
++        const u32 nw = cw > 1 ? cw / 2 : 1, nh = chh > 1 ? chh / 2 : 1;
++        u8* half = (u8*)malloc((size_t)nw * nh * 4);
++        if (!half) break;
++        eng_rgba_half(px, cw, chh, half, nw, nh);
++        free(px); px = half; cw = nw; chh = nh;
++        g.be->texture_upload(g.be->user, handle, 0, lvl, cw, chh, px, cw * 4u, chh);
++    }
++    free(px);
++    s_mods.applied++;
++    if (!m->logged) {
++        m->logged = 1;
++        fprintf(stderr, "[mods] %016llx %ux%u fmt 0x%02X <- \"%s\" %s (%ux%u)\n", (unsigned long long)key,
++                w, h, fmt, s_mods.pack[m->pack], path, pw, ph);
++    }
++    return handle;
++}
++
++/* DXT blocks (BC1/2/3, host byte order as rsx_texture_decode leaves them) to
++ * RGBA8, for the dump. */
++static void eng_bc_color(const u8* b, u8 out[16][4], int punch)
++{
++    u8 pal[4][4];
++    const u32 c[2] = { (u32)b[0] | ((u32)b[1] << 8), (u32)b[2] | ((u32)b[3] << 8) };
++    for (int k = 0; k < 2; k++) {
++        pal[k][0] = (u8)(((c[k] >> 11) & 31u) * 255u / 31u);
++        pal[k][1] = (u8)(((c[k] >> 5) & 63u) * 255u / 63u);
++        pal[k][2] = (u8)((c[k] & 31u) * 255u / 31u);
++        pal[k][3] = 255;
++    }
++    for (int ch = 0; ch < 3; ch++) {
++        if (!punch || c[0] > c[1]) {
++            pal[2][ch] = (u8)((2 * pal[0][ch] + pal[1][ch] + 1) / 3);
++            pal[3][ch] = (u8)((pal[0][ch] + 2 * pal[1][ch] + 1) / 3);
++        } else {
++            pal[2][ch] = (u8)((pal[0][ch] + pal[1][ch] + 1) / 2);
++            pal[3][ch] = 0;
++        }
++    }
++    pal[2][3] = 255;
++    pal[3][3] = (!punch || c[0] > c[1]) ? 255 : 0;
++    const u32 idx = (u32)b[4] | ((u32)b[5] << 8) | ((u32)b[6] << 16) | ((u32)b[7] << 24);
++    for (int i = 0; i < 16; i++) memcpy(out[i], pal[(idx >> (2 * i)) & 3u], 4);
++}
++static void eng_bc_decode(const u8* blocks, u32 row_bytes, u32 w, u32 h, rsx_texfmt f, u8* rgba)
++{
++    const u32 bb = f == RSX_TEXFMT_BC1 ? 8u : 16u;
++    for (u32 by = 0; by * 4 < h; by++)
++        for (u32 bx = 0; bx * 4 < w; bx++) {
++            const u8* b = blocks + (size_t)by * row_bytes + (size_t)bx * bb;
++            u8 t[16][4];
++            eng_bc_color(f == RSX_TEXFMT_BC1 ? b : b + 8, t, f == RSX_TEXFMT_BC1);
++            if (f == RSX_TEXFMT_BC2) {
++                for (int i = 0; i < 16; i++) t[i][3] = (u8)(((b[i / 2] >> ((i & 1) * 4)) & 15u) * 17u);
++            } else if (f == RSX_TEXFMT_BC3) {
++                u8 a[8]; a[0] = b[0]; a[1] = b[1];
++                if (a[0] > a[1]) for (int k = 1; k < 7; k++) a[k + 1] = (u8)(((7 - k) * a[0] + k * a[1] + 3) / 7);
++                else { for (int k = 1; k < 5; k++) a[k + 1] = (u8)(((5 - k) * a[0] + k * a[1] + 2) / 5);
++                       a[6] = 0; a[7] = 255; }
++                u64 bits = 0;
++                for (int k = 0; k < 6; k++) bits |= (u64)b[2 + k] << (8 * k);
++                for (int i = 0; i < 16; i++) t[i][3] = a[(bits >> (3 * i)) & 7u];
++            }
++            for (u32 i = 0; i < 16; i++) {
++                const u32 x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
++                if (x < w && y < h) memcpy(rgba + ((size_t)y * w + x) * 4, t[i], 4);
++            }
++        }
++}
++
++/* PS3_MODS_DUMP: level 0 of the texture with this key, decoded (in
++ * g.tex_staging, laid out as `tl` says), as <dir>/<key>.png -- once a key. */
++static void eng_texmod_dump(u64 key, u32 location, u32 offset, u32 fmt, u32 w, u32 h,
++                            const rsx_tex_layout* tl)
++{
++    if (!s_mods.dump_dir[0] || !key) return;
++    if (s_mods.dumped_n * 2u + 2u > s_mods.dumped_size) {
++        if (s_mods.dumped_size >= (1u << 20)) return;          /* a million: enough */
++        const u32 size = s_mods.dumped_size ? s_mods.dumped_size * 2u : 4096u;
++        u64* nd = (u64*)calloc(size, sizeof *nd);
++        if (!nd) return;
++        for (u32 i = 0; i < s_mods.dumped_size; i++)
++            if (s_mods.dumped[i]) {
++                u32 p = (u32)(s_mods.dumped[i] ^ (s_mods.dumped[i] >> 32)) & (size - 1u);
++                while (nd[p]) p = (p + 1) & (size - 1u);
++                nd[p] = s_mods.dumped[i];
++            }
++        free(s_mods.dumped); s_mods.dumped = nd; s_mods.dumped_size = size;
++    }
++    u32 p = (u32)(key ^ (key >> 32)) & (s_mods.dumped_size - 1u);
++    for (; s_mods.dumped[p]; p = (p + 1) & (s_mods.dumped_size - 1u))
++        if (s_mods.dumped[p] == key) return;
++    s_mods.dumped[p] = key;
++    s_mods.dumped_n++;
++    char path[640];
++    snprintf(path, sizeof path, "%s/%016llx.png", s_mods.dump_dir, (unsigned long long)key);
++    int ok = 0;
++    if (tl->fmt == RSX_TEXFMT_R8G8B8A8) {
++        ok = g.be->image_save(g.be->user, path, g.tex_staging, w, h, tl->dst_row_bytes);
++    } else {
++        u8* rgba = (u8*)calloc((size_t)w * h, 4);
++        if (!rgba) return;
++        eng_bc_decode(g.tex_staging, tl->dst_row_bytes, w, h, tl->fmt, rgba);
++        ok = g.be->image_save(g.be->user, path, rgba, w, h, w * 4u);
++        free(rgba);
++    }
++    if (!ok) return;
++    static const char* const fname[] = { "R8", "R8G8", "RGBA8", "DXT1", "DXT3", "DXT5" };
++    snprintf(path, sizeof path, "%s/textures.txt", s_mods.dump_dir);
++    FILE* ix = fopen(path, "a");
++    if (ix) {
++        fprintf(ix, "%016llx %4ux%-4u %-5s fmt 0x%02X loc %u off 0x%08X frame %u\n", (unsigned long long)key,
++                w, h, (unsigned)tl->fmt < 6u ? fname[tl->fmt] : "?", fmt, location, offset, g.frames);
++        fclose(ix);
++    }
++}
++
+ /* Decode a guest texture out of guest memory and hand every face and level to
   * the backend. Returns the backend handle, or 0. `into`, when nonzero, is an
   * existing 2D texture of exactly this key to rewrite instead of creating one
   * (rsx_draw_backend.texture_upload_ordered). */
@@ -6691,10 +7091,49 @@ index 19548e0a..bfa874ea 100644
 +    s_tex_hook_replace = replace;
 +}
 +
++/* Whether the last eng_texture_upload returned a texture pack's image. */
++static int s_eng_upload_modded;
++
  static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
                                u32 levels, u32 pitch, int cube, u32 remap, u32 depth,
                                u32 into)
-@@ -1451,6 +1494,10 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+ {
++    s_eng_upload_modded = 0;
+     rsx_tex_level lv[RSX_MAX_TEXTURE_LEVELS];
+     const u32 nlv = rsx_texture_mip_chain(fmt, w, h, levels, pitch, lv);
+     if (!nlv || !lv[0].tl.face_bytes) return 0;
+@@ -1447,10 +1884,41 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+     const u8* src = eng_guest_linear(location, offset, span);
+     if (!src) return 0;
+ 
++    /* Texture packs and their dump (PS3_MODS, PS3_MODS_DUMP), by content. A
++     * replacement is a new texture of its own size, never written `into` the
++     * cached one: the caller swaps handles when the result differs from
++     * `into`, and keeps the entry out of in-place uploads while it holds a
++     * pack's image (eng_texture.modded, from s_eng_upload_modded). */
++    u64 mod_key = 0;
++    if (!cube && eng_mods_wanted()) {
++        const rsx_texfmt tf = lv[0].tl.fmt;
++        if (tf == RSX_TEXFMT_R8G8B8A8 || tf == RSX_TEXFMT_BC1 || tf == RSX_TEXFMT_BC2 || tf == RSX_TEXFMT_BC3) {
++            int readable = 0;
++            const u64 content = eng_texture_content_hash(location, offset, span, &readable);
++            if (readable) mod_key = eng_texmod_key(content, fmt, w, h);
++        }
++        if (mod_key && s_mods.on) {
++            const u32 hnd = eng_texmod_apply(mod_key, fmt, w, h, nlv, remap);
++            if (hnd) {
++                if (s_mods.dump_dir[0] && eng_staging_reserve(lv[0].tl.dst_row_bytes * lv[0].tl.rows)) {
++                    rsx_texture_decode(g.tex_staging, lv[0].tl.dst_row_bytes, src + lv[0].offset,
++                                       lv[0].w, lv[0].h, &lv[0].tl, rsx_texture_argb_is_rgba());
++                    eng_texmod_dump(mod_key, location, offset, fmt, w, h, &lv[0].tl);
++                }
++                s_eng_upload_modded = 1;
++                return hnd;
++            }
++        }
++    }
++
+     const u32 handle = into ? into
          : g.be->texture_create(g.be->user, eng_texfmt(lv[0].tl.fmt), w, h, nlv, faces, remap, fmt);
      if (!handle) return 0;
  
@@ -6705,10 +7144,12 @@ index 19548e0a..bfa874ea 100644
      for (u32 f = 0; f < faces; f++) {
          const u8* face = src + (size_t)f * face_stride;
          for (u32 m = 0; m < nlv; m++) {
-@@ -1462,6 +1509,27 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1462,6 +1930,29 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
              rsx_texture_decode(g.tex_staging, tl->dst_row_bytes,
                                 face + lv[m].offset, lv[m].w, lv[m].h, tl,
                                 rsx_texture_argb_is_rgba());
++            /* the game's own texels, before the port's hook redraws any */
++            if (mod_key && f == 0 && m == 0) eng_texmod_dump(mod_key, location, offset, fmt, w, h, tl);
 +            if (hooked) {
 +                if (m == 0) hook_id = eng_fnv1a(g.tex_staging, tl->dst_row_bytes * tl->rows, 1469598103934665603ull);
 +                s_tex_hook_replace(hook_id, fmt & 0xFFu, m, lv[m].w, lv[m].h, g.tex_staging, tl->dst_row_bytes, tl->rows);
@@ -6733,7 +7174,7 @@ index 19548e0a..bfa874ea 100644
              g.be->texture_upload(g.be->user, handle, f, m, lv[m].w, lv[m].h,
                                   g.tex_staging, tl->dst_row_bytes, tl->rows);
          }
-@@ -1528,9 +1596,29 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1528,9 +2019,29 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
              if (e->rewritten && readable) {
                  hash = ~e->content_hash;
                  e->rewritten = 0;
@@ -6764,7 +7205,36 @@ index 19548e0a..bfa874ea 100644
                  e->last_full_frame = g.frames;
              }
              if (readable) e->sparse_hash = sparse;
-@@ -2173,6 +2261,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1541,15 +2052,17 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+                  * and so does a different mip count (the key does not hold it,
+                  * and the levels to upload would not all exist). */
+                 const u32 into = (g.be->texture_upload_ordered && depth <= 1 &&
+-                                  e->levels == levels) ? e->handle : 0u;
++                                  e->levels == levels && !e->modded) ? e->handle : 0u;
+                 const u32 fresh = eng_texture_upload(location, offset, fmt, w, h,
+                                                      levels, pitch, cube, remap, depth, into);
+-                if (fresh && !into) {
++                /* A texture pack's image comes back as a texture of its own
++                 * even when `into` was given (PS3_MODS). */
++                if (fresh && fresh != e->handle) {
+                     g.be->texture_release(g.be->user, e->handle);
+                     e->handle = fresh;
+                     e->levels = levels;
+                 }
+-                if (fresh) e->content_hash = hash;
++                if (fresh) { e->content_hash = hash; e->modded = s_eng_upload_modded; }
+             }
+         }
+         e->last_use_serial = ++g.texture_use_serial;
+@@ -1581,6 +2094,7 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+       e.sparse_hash = eng_texture_sparse_hash(location, offset, span, &readable); }
+     e.handle = eng_texture_upload(location, offset, fmt, w, h, levels, pitch,
+                                   cube, remap, depth, 0u);
++    e.modded = s_eng_upload_modded;
+     if (e.handle && evicted) g.be->texture_release(g.be->user, evicted);
+     if (e.handle || !evicted) g.textures[index] = e;
+     return e.handle;
+@@ -2173,6 +2687,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
       * identity only for a program that tests them. */
      const int vp_branch_bits_used = !fixed && rsx_vp_uses_branch_bits(vp_uc, vp_instrs * 16u);
      const u32 vp_branch_bits = vp_branch_bits_used ? rsx_dsp_reg(&g.rsx, 0x1FF8u) : 0;
@@ -6772,7 +7242,7 @@ index 19548e0a..bfa874ea 100644
      const u32 ucp = fixed ? 0 : eng_user_clip_key();
      const u32 dbz = fixed ? 0 : s_dbz.unit;   /* eng_depth_bounds_prepare: unit + 1 */
  
-@@ -2238,6 +2327,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2238,6 +2753,9 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          key = eng_fnv1a(&fixed_tag, sizeof fixed_tag, key);
      } else {
          key = eng_vp_hash(vp_uc, vp_instrs * 16u, key);
@@ -6782,7 +7252,7 @@ index 19548e0a..bfa874ea 100644
          if (vp_branch_bits_used) key = eng_fnv1a(&vp_branch_bits, sizeof vp_branch_bits, key);
          key = rsx_fp_structural_hash(fp_uc, fp_size, key);
          if (!key) return 0;
-@@ -2288,6 +2380,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2288,6 +2806,14 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          snprintf(s_ps_hlsl, sizeof s_ps_hlsl, "%s", kEngFixedPS);
      } else {
          rsx_vp_set_branch_bits(vp_branch_bits);
@@ -6797,7 +7267,7 @@ index 19548e0a..bfa874ea 100644
          vi = rsx_vp_decompile_compact_ex(vp_uc, vp_instrs * 16u, vtex_mask,
                                           layout->mask, s_vs_hlsl,
                                           sizeof s_vs_hlsl);
-@@ -2494,6 +2594,487 @@ static int dc_reserve_indices(u32 count)
+@@ -2494,6 +3020,487 @@ static int dc_reserve_indices(u32 count)
      return 1;
  }
  
@@ -7285,7 +7755,7 @@ index 19548e0a..bfa874ea 100644
  /* Turn this group's batches into a reference list, recording a CUT rather
   * than fetching a phantom vertex wherever the restart sentinel appears, then
   * collapse repeated references and fetch each unique vertex once.
-@@ -2511,8 +3092,14 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2511,8 +3518,14 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
                  memcpy(dc.verts + (u64)v * layout->stride + slot * 16u,
                         dc.immediate[v][layout->attrs[slot]], 16u);
          dc.n_verts = dc.n_immediate;
@@ -7300,7 +7770,7 @@ index 19548e0a..bfa874ea 100644
      for (u32 b = 0; b < dc.n_arr && dc.fetch_ok; b++)
          for (u32 i = 0; i < dc.arr[b].count && dc.fetch_ok; i++)
              if (!dc_push_ref(dc.arr[b].first + i, 0)) dc.fetch_ok = 0;
-@@ -2586,6 +3173,347 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2586,6 +3599,347 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
          return;
      }
      dc.n_verts = dc.n_refs;
@@ -7648,7 +8118,7 @@ index 19548e0a..bfa874ea 100644
  }
  
  /* ---- sink ---------------------------------------------------------------- */
-@@ -3122,6 +4050,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3122,6 +4476,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
          return;
      }
      if (s_pd.draws_log) {
@@ -7658,7 +8128,7 @@ index 19548e0a..bfa874ea 100644
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
                  " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
                  rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
-@@ -3141,6 +4072,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3141,6 +4498,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
              fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u", u, t.location, t.offset,
                      t.format & 0xFFu, t.width, t.height);
          }
@@ -7692,7 +8162,7 @@ index 19548e0a..bfa874ea 100644
          fprintf(s_pd.draws_log, "\n");
      }
      if (s_pd.draws++) return;
-@@ -3344,6 +4302,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3344,6 +4728,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
                                            n_targets, &pipeline_is_fixed, &tex_used,
                                            &fp_hash);
      if (!pipeline) return;
@@ -7700,7 +8170,7 @@ index 19548e0a..bfa874ea 100644
      if (fp_hash && eng_debug_fp(fp_hash, pipeline)) return;
  
      /* Textures before any pipeline or target binding: a cache refresh can
-@@ -3370,12 +4329,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3370,12 +4755,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
      const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
                                                      vsamplers);
  
@@ -7732,7 +8202,7 @@ index 19548e0a..bfa874ea 100644
      }
  
      /* The transform constant block, then the viewport epilogue the vertex
-@@ -3487,8 +4459,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3487,8 +4885,8 @@ static void sink_end(void* user, const rsx_dispatch* r)
      }
  
      const u32 uploaded = indexed ? dc.n_verts : n_draw;
@@ -7743,7 +8213,7 @@ index 19548e0a..bfa874ea 100644
      /* Counted only when the draw ran the guest's OWN programs, which is what
       * the test hook means: a draw through the built-in pair is a draw, not
       * evidence that the decompile-translate-compile path worked. */
-@@ -3639,8 +4611,10 @@ static void eng_present(u32 buffer_id)
+@@ -3639,8 +5037,10 @@ static void eng_present(u32 buffer_id)
      }
      pd_present(target);
      g.last_present_surface = target;
@@ -7754,7 +8224,7 @@ index 19548e0a..bfa874ea 100644
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
  }
-@@ -3738,6 +4712,7 @@ void rsx_draw_engine_shutdown(void)
+@@ -3738,6 +5138,7 @@ void rsx_draw_engine_shutdown(void)
      if (g.ready && g.be->shutdown) g.be->shutdown(g.be->user);
  
      rsx_draw_engine_set_guest_memory(NULL, NULL);
@@ -7762,7 +8232,7 @@ index 19548e0a..bfa874ea 100644
      free(dc.refs); free(dc.cuts); free(dc.verts); free(dc.immediate);
      rsx_vertex_remap_destroy(&dc.ref_remap);
      memset(&dc, 0, sizeof dc);
-@@ -3773,6 +4748,15 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -3773,6 +5174,15 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
      d->valid = width && height;
  }
  
@@ -7779,7 +8249,7 @@ index 19548e0a..bfa874ea 100644
  {
      if (g.ready && g.be->submit_and_wait)
 diff --git a/libs/video/rsx_draw_engine.h b/libs/video/rsx_draw_engine.h
-index 097692ce..5475323a 100644
+index 097692ce..e6e57d2b 100644
 --- a/libs/video/rsx_draw_engine.h
 +++ b/libs/video/rsx_draw_engine.h
 @@ -124,6 +124,7 @@ typedef struct rsx_be_render_state {
@@ -7790,7 +8260,7 @@ index 097692ce..5475323a 100644
  typedef struct rsx_draw_backend {
      void* user;
  
-@@ -300,8 +301,52 @@ typedef struct rsx_draw_backend {
+@@ -300,8 +301,63 @@ typedef struct rsx_draw_backend {
                                       float depth_value, u8 stencil,
                                       u32 x, u32 y, u32 w, u32 h);
  
@@ -7806,6 +8276,17 @@ index 097692ce..5475323a 100644
 +    void (*framegen_scene)(void* user, u32 surface);
 +    u32  (*framegen_depth)(void* user, u32 depth, u32 w, u32 h);
 +    void (*framegen_frame)(void* user, const struct rsx_framegen_frame* frame);
++
++    /* Optional. Image files for texture packs (PS3_MODS) and their dump
++     * (PS3_MODS_DUMP). image_load reads a PNG into malloc'd, tightly packed
++     * R,G,B,A rows with straight (not premultiplied) alpha, the bytes as the
++     * file holds them (no colour management); the caller frees them.
++     * image_save writes such rows as a PNG; it copies them and may finish
++     * later. Both return 1 on success. A backend that leaves them NULL has
++     * no texture packs. */
++    int  (*image_load)(void* user, const char* path, u8** rgba, u32* w, u32* h);
++    int  (*image_save)(void* user, const char* path, const u8* rgba,
++                       u32 w, u32 h, u32 row_bytes);
  } rsx_draw_backend;
  
 +/* PS3_FRAMEGEN: what the engine knows about the frame it is about to present.
@@ -7843,7 +8324,7 @@ index 097692ce..5475323a 100644
  /* ---- the engine --------------------------------------------------------- */
  
  /* Register the backend the engine drives. Passing NULL unregisters it. */
-@@ -338,6 +383,25 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -338,6 +394,25 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
   * on its fence sees the GPU catch up. */
  void rsx_draw_engine_flush(void);
  
@@ -7968,7 +8449,7 @@ index b6bf0704..3a205306 100644
   * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
   * half float and X32/W32Z32Y32X32 use a 32-bit float. */
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index 0ba88a8c..6c74a4f7 100644
+index 0ba88a8c..17380d7c 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,8 +52,44 @@
@@ -9750,7 +10231,101 @@ index 0ba88a8c..6c74a4f7 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -4712,6 +5979,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -4692,8 +5959,93 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+     }
+ }
+ 
++/* ---- image files for texture packs (rsx_draw_engine.c, PS3_MODS) --------
++ * The samples exactly as the PNG holds them: no colour management, straight
++ * alpha, so what PS3_MODS_DUMP writes reads back byte for byte. */
++#if !TARGET_OS_IPHONE
++static int eng_image_load(void* user, const char* path, u8** out, u32* ow, u32* oh)
++{
++    (void)user;
++    *out = NULL; *ow = *oh = 0;
++    @autoreleasepool {
++        NSData* d = [NSData dataWithContentsOfFile:@(path)];
++        NSBitmapImageRep* rep = d ? [NSBitmapImageRep imageRepWithData:d] : nil;
++        if (!rep) return 0;
++        const NSInteger w = rep.pixelsWide, h = rep.pixelsHigh;
++        if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return 0;
++        u8* px = (u8*)malloc((size_t)w * h * 4);
++        if (!px) return 0;
++        const NSInteger spp = rep.samplesPerPixel, bpr = rep.bytesPerRow;
++        const NSBitmapFormat bf = rep.bitmapFormat;
++        const u8* src = rep.bitmapData;
++        if (src && rep.bitsPerSample == 8 && !rep.isPlanar && !(bf & NSBitmapFormatFloatingPointSamples) &&
++            !(bf & NSBitmapFormatAlphaFirst) && (spp == 1 || spp == 2 || spp == 3 || spp == 4) &&
++            (spp == 1 || spp == 3 || (bf & NSBitmapFormatAlphaNonpremultiplied)) &&
++            rep.bitsPerPixel == spp * 8) {
++            for (NSInteger y = 0; y < h; y++) {
++                const u8* r = src + y * bpr;
++                u8* o = px + (size_t)y * w * 4;
++                for (NSInteger x = 0; x < w; x++, o += 4, r += spp) {
++                    if (spp >= 3) { o[0] = r[0]; o[1] = r[1]; o[2] = r[2]; o[3] = spp == 4 ? r[3] : 255; }
++                    else          { o[0] = o[1] = o[2] = r[0]; o[3] = spp == 2 ? r[1] : 255; }
++                }
++            }
++        } else {
++            /* Anything else (16-bit, palettes, premultiplied): drawn by Core
++             * Graphics, which premultiplies, then straightened again. */
++            CGImageRef cg = rep.CGImage;
++            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
++            CGContextRef ctx = cg && cs ? CGBitmapContextCreate(px, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
++                                          kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
++            if (cs) CGColorSpaceRelease(cs);
++            if (!ctx) { free(px); return 0; }
++            CGContextSetBlendMode(ctx, kCGBlendModeCopy);
++            CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cg);
++            CGContextRelease(ctx);
++            for (size_t i = 0; i < (size_t)w * h; i++) {
++                u8* o = px + i * 4;
++                if (o[3] && o[3] < 255)
++                    for (int k = 0; k < 3; k++) { const u32 v = (o[k] * 255u + o[3] / 2u) / o[3]; o[k] = (u8)(v > 255 ? 255 : v); }
++            }
++        }
++        *out = px; *ow = (u32)w; *oh = (u32)h;
++        return 1;
++    }
++}
++
++static int eng_image_save(void* user, const char* path, const u8* rgba, u32 w, u32 h, u32 row_bytes)
++{
++    (void)user;
++    if (!path || !rgba || !w || !h) return 0;
++    static dispatch_queue_t q;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ q = dispatch_queue_create("ps3recomp.texdump", DISPATCH_QUEUE_SERIAL); });
++    NSMutableData* copy = [NSMutableData dataWithLength:(NSUInteger)w * h * 4];
++    if (!copy) return 0;
++    for (u32 y = 0; y < h; y++)
++        memcpy((u8*)copy.mutableBytes + (size_t)y * w * 4, rgba + (size_t)y * row_bytes, (size_t)w * 4);
++    NSString* dst = @(path);
++    dispatch_async(q, ^{ @autoreleasepool {
++        NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
++            pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
++            colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
++            bytesPerRow:(NSInteger)w * 4 bitsPerPixel:32];
++        if (!rep) return;
++        memcpy(rep.bitmapData, copy.bytes, (size_t)w * h * 4);
++        NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
++        if (![png writeToFile:dst atomically:YES])
++            fprintf(stderr, "[mods] cannot write %s\n", dst.UTF8String);
++    } });
++    return 1;
++}
++#endif
++
+ static const rsx_draw_backend s_engine_backend = {
+     .user                 = NULL,
++#if !TARGET_OS_IPHONE
++    .image_load           = eng_image_load,
++    .image_save           = eng_image_save,
++#endif
+     .init                 = eng_init,
+     .shutdown             = eng_shutdown,
+     .submit_and_wait      = eng_submit_and_wait,
+@@ -4712,6 +6064,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      .color_snapshot       = eng_color_snapshot,
      .depth_as_color       = eng_depth_as_color,
      .pipeline_create      = eng_pipeline_create,
@@ -9760,7 +10335,7 @@ index 0ba88a8c..6c74a4f7 100644
      .pipeline_release     = eng_pipeline_release,
      .bind_targets         = eng_bind_targets,
      .bind_pipeline        = eng_bind_pipeline,
-@@ -4742,6 +6012,23 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4742,6 +6097,23 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
          s_headless = (hl && *hl && *hl != '0');
@@ -9784,7 +10359,7 @@ index 0ba88a8c..6c74a4f7 100644
  
          s_dev = MTLCreateSystemDefaultDevice();
          if (!s_dev) {
-@@ -4828,6 +6115,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -4828,6 +6200,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          } else {
              rsx_set_backend(&s_backend_vtable);
          }
@@ -9812,7 +10387,7 @@ index 0ba88a8c..6c74a4f7 100644
          fprintf(stderr, "[RSX metal] %s on %s (%ux%u), guest shaders %s, %s path\n",
                  s_headless ? "headless" : s_host ? "host-surface" : "windowed",
                  [[s_dev name] UTF8String], s_width, s_height,
-@@ -4872,6 +6180,7 @@ void rsx_metal_backend_shutdown(void)
+@@ -4872,6 +6265,7 @@ void rsx_metal_backend_shutdown(void)
          free(s_verts); s_verts = NULL;
          free(s_cb); s_cb = NULL; s_cb_used = s_cb_cap = 0;
          free(s_tex_staging); s_tex_staging = NULL; s_tex_staging_cap = 0;
@@ -9820,7 +10395,7 @@ index 0ba88a8c..6c74a4f7 100644
          s_vert_count = s_rec_count = 0;
          s_guest_draws = s_last_guest_draws = 0;
          clear_caches();
-@@ -4885,14 +6194,25 @@ void rsx_metal_backend_shutdown(void)
+@@ -4885,14 +6279,25 @@ void rsx_metal_backend_shutdown(void)
          s_depth     = nil;
          s_queue     = nil;
          s_dev       = nil;
@@ -9846,7 +10421,7 @@ index 0ba88a8c..6c74a4f7 100644
      @autoreleasepool {
          for (;;) {
              NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-@@ -4913,13 +6233,26 @@ static int pump_messages_impl(void)
+@@ -4913,13 +6318,26 @@ static int pump_messages_impl(void)
                  }
                  continue;
              }
@@ -9876,7 +10451,7 @@ index 0ba88a8c..6c74a4f7 100644
          if (s_window) {
              NSView* v = [s_window contentView];
              const NSSize px = [v convertSizeToBacking:[v bounds].size];
-@@ -5049,6 +6382,10 @@ void rsx_metal_backend_present(void)
+@@ -5049,6 +6467,10 @@ void rsx_metal_backend_present(void)
          }
          if (enc) [enc endEncoding];
  
@@ -9887,7 +10462,7 @@ index 0ba88a8c..6c74a4f7 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
  
          if (s_headless) {
-@@ -5108,3 +6445,84 @@ u32 rsx_metal_backend_guest_draws(void)
+@@ -5108,3 +6530,84 @@ u32 rsx_metal_backend_guest_draws(void)
  {
      return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
  }
@@ -11104,6 +11679,73 @@ index 00000000..70bdc35b
 +    }
 +    return 0;
 +}
+diff --git a/libs/video/tests/test_metal_image_io.m b/libs/video/tests/test_metal_image_io.m
+new file mode 100644
+index 00000000..bcfafc1c
+--- /dev/null
++++ b/libs/video/tests/test_metal_image_io.m
+@@ -0,0 +1,61 @@
++/* The Metal backend's image files for texture packs (eng_image_load /
++ * eng_image_save, PS3_MODS and PS3_MODS_DUMP): what the dump writes reads
++ * back byte for byte, straight alpha included; a grey PNG and a file that is
++ * not an image.
++ *
++ *   clang -fobjc-arc -I include -I libs/video libs/video/tests/test_metal_image_io.m \
++ *     -Wl,-dead_strip -framework Metal -framework Cocoa -framework QuartzCore \
++ *     -o /tmp/test_metal_image_io && /tmp/test_metal_image_io
++ */
++#include "../rsx_metal_backend.m"
++#include <assert.h>
++
++float cellAvconfExt_display_gamma(void) { return 1.0f; }
++
++int main(void)
++{
++    @autoreleasepool {
++        char dir[] = "/tmp/metal_image_io_XXXXXX";
++        assert(mkdtemp(dir));
++        char path[256];
++        snprintf(path, sizeof path, "%s/sub.png", dir);
++
++        /* 3x2 with a padded source row, translucent texels and alpha 0 */
++        enum { W = 3, H = 2, ROW = 16 };
++        u8 src[ROW * H];
++        memset(src, 0xEE, sizeof src);
++        for (u32 y = 0; y < H; y++)
++            for (u32 x = 0; x < W; x++) {
++                u8* p = src + y * ROW + x * 4;
++                p[0] = (u8)(40 * x + 7); p[1] = (u8)(90 * y + 3); p[2] = 200; p[3] = (u8)(x == 0 ? 0 : x == 1 ? 0x80 : 0xFF);
++            }
++        assert(eng_image_save(NULL, path, src, W, H, ROW));
++        for (int i = 0; i < 200 && access(path, F_OK) != 0; i++) usleep(10 * 1000);   /* written later */
++        usleep(50 * 1000);
++        u8* back = NULL; u32 w = 0, h = 0;
++        assert(eng_image_load(NULL, path, &back, &w, &h) && back && w == W && h == H);
++        for (u32 y = 0; y < H; y++)
++            assert(!memcmp(back + y * W * 4, src + y * ROW, W * 4));   /* exact, alpha 0 too */
++        free(back);
++
++        /* a grey PNG reads as grey RGBA */
++        NSBitmapImageRep* g = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:1
++            bitsPerSample:8 samplesPerPixel:1 hasAlpha:NO isPlanar:NO colorSpaceName:NSDeviceWhiteColorSpace
++            bytesPerRow:2 bitsPerPixel:8];
++        g.bitmapData[0] = 17; g.bitmapData[1] = 250;
++        snprintf(path, sizeof path, "%s/grey.png", dir);
++        assert([[g representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES]);
++        assert(eng_image_load(NULL, path, &back, &w, &h) && w == 2 && h == 1);
++        assert(back[0] == 17 && back[1] == 17 && back[2] == 17 && back[3] == 255 && back[4] == 250);
++        free(back);
++
++        /* not an image */
++        snprintf(path, sizeof path, "%s/notes.png", dir);
++        FILE* f = fopen(path, "w"); fputs("hello", f); fclose(f);
++        assert(!eng_image_load(NULL, path, &back, &w, &h) && back == NULL);
++        snprintf(path, sizeof path, "rm -rf '%s'", dir);
++        if (system(path) != 0) fprintf(stderr, "could not remove %s\n", dir);
++        puts("test_metal_image_io: ok");
++    }
++    return 0;
++}
 diff --git a/libs/video/tests/test_metal_present_filters.m b/libs/video/tests/test_metal_present_filters.m
 new file mode 100644
 index 00000000..4da5810d
@@ -11996,6 +12638,260 @@ index 00000000..6e456012
 +    rmdir(sub);
 +    rmdir(dir);
 +    puts("test_overlay_settings: ok");
++    return 0;
++}
+diff --git a/libs/video/tests/test_texture_packs.c b/libs/video/tests/test_texture_packs.c
+new file mode 100644
+index 00000000..199acd47
+--- /dev/null
++++ b/libs/video/tests/test_texture_packs.c
+@@ -0,0 +1,248 @@
++/*
++ * ps3recomp - texture packs (PS3_MODS, PS3_MODS_DIR, PS3_MODS_DUMP) in the
++ * draw engine: pack file names, the content key, pack order, the
++ * replacement's upload and mips, what is refused, the DXT decode the dump
++ * uses, and a guest texture replaced and dumped end to end through
++ * eng_texture_upload. A stub backend stands in for the image files.
++ *
++ *   clang -std=gnu17 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -I include -I libs/video \
++ *     -o /tmp/test_texture_packs libs/video/tests/test_texture_packs.c libs/video/rsx_dispatch.c \
++ *     libs/video/rsx_vertex_compact.c libs/video/rsx_texture_layout.c libs/video/rsx_vp_decompiler.c \
++ *     libs/video/rsx_fp_decompiler.c libs/video/rsx_tiling.c && /tmp/test_texture_packs
++ */
++#include "../rsx_draw_engine.c"
++#include <assert.h>
++#include <unistd.h>
++
++u8* vm_base;
++u32 ppu_vm_size;
++u32 cellGcmResolveLocated(int local, u32 offset) { return local ? (1u << 20) + offset : offset; }
++u32 cellGcmResolveIO(u32 offset) { return offset; }
++void cellGcm_replay_display_buffers_to_engine(void) {}
++
++/* ---- the stub backend ---------------------------------------------------- */
++static struct {
++    u32 next;
++    u32 created_w, created_h, created_mips, created_fmt, created_remap, created_rsx_fmt;
++    int n_create, n_upload, n_release;
++    u32 up_w[16], up_h[16], up_mip[16];
++    u8  first_texel[4];
++    int n_load, n_save;
++    char saved_path[700];
++    u32 saved_w, saved_h;
++    u8  saved_first[4];
++} st;
++
++static u32 stub_create(void* u, rsx_be_format fmt, u32 w, u32 h, u32 mips, u32 faces, u32 remap, u32 rsx_fmt)
++{
++    st.n_create++;
++    st.created_w = w; st.created_h = h; st.created_mips = mips; st.created_fmt = fmt;
++    st.created_remap = remap; st.created_rsx_fmt = rsx_fmt;
++    return ++st.next;
++}
++static void stub_upload(void* u, u32 t, u32 face, u32 mip, u32 w, u32 h, const void* src, u32 row, u32 rows)
++{
++    if (st.n_upload < 16) { st.up_w[st.n_upload] = w; st.up_h[st.n_upload] = h; st.up_mip[st.n_upload] = mip; }
++    if (mip == 0) memcpy(st.first_texel, src, 4);
++    st.n_upload++;
++}
++static void stub_release(void* u, u32 t) { st.n_release++; }
++/* An "image": its size is in the file name after an 'x' (…_16x8.png), every
++ * texel the same colour, 10 20 30 40. */
++static int stub_load(void* u, const char* path, u8** rgba, u32* w, u32* h)
++{
++    st.n_load++;
++    const char* p = strrchr(path, '_');
++    unsigned a = 0, b = 0;
++    if (!p || sscanf(p + 1, "%ux%u", &a, &b) != 2) return 0;
++    *rgba = (u8*)malloc((size_t)a * b * 4);
++    for (u32 i = 0; i < a * b; i++) { (*rgba)[i * 4] = 10; (*rgba)[i * 4 + 1] = 20; (*rgba)[i * 4 + 2] = 30; (*rgba)[i * 4 + 3] = 40; }
++    *w = a; *h = b;
++    return 1;
++}
++static int stub_save(void* u, const char* path, const u8* rgba, u32 w, u32 h, u32 row)
++{
++    st.n_save++;
++    snprintf(st.saved_path, sizeof st.saved_path, "%s", path);
++    st.saved_w = w; st.saved_h = h;
++    memcpy(st.saved_first, rgba, 4);
++    return 1;
++}
++static const rsx_draw_backend stub = {
++    .texture_create = stub_create, .texture_upload = stub_upload, .texture_release = stub_release,
++    .image_load = stub_load, .image_save = stub_save,
++};
++
++static void touch(const char* path)
++{
++    FILE* f = fopen(path, "wb");
++    assert(f);
++    fclose(f);
++}
++
++static void reset_mods(void)
++{
++    free(s_mods.e); free(s_mods.idx); free(s_mods.pool); free(s_mods.dumped);
++    memset(&s_mods, 0, sizeof s_mods);
++}
++
++int main(void)
++{
++    g.be = &stub;
++
++    /* ---- file names ---- */
++    assert(eng_mod_name_key("3f09a1c2b4d5e6f7.png") == 0x3f09a1c2b4d5e6f7ull);
++    assert(eng_mod_name_key("3F09A1C2B4D5E6F7_logo.PNG") == 0x3f09a1c2b4d5e6f7ull);
++    assert(eng_mod_name_key("3f09a1c2b4d5e6f.png") == 0);      /* 15 digits */
++    assert(eng_mod_name_key("3f09a1c2b4d5e6f7a.png") == 0);    /* a 17th digit */
++    assert(eng_mod_name_key("3f09a1c2b4d5e6f7.jpg") == 0);
++    assert(eng_mod_name_key("3f09a1c2b4d5e6f7") == 0);
++    assert(eng_mod_name_key("notes.txt") == 0);
++
++    /* ---- the key: content, base format and size; not the address ---- */
++    const u64 k1 = eng_texmod_key(0x1234, 0xA5, 64, 32);
++    assert(k1 && k1 == eng_texmod_key(0x1234, 0xA5, 64, 32));
++    assert(k1 != eng_texmod_key(0x1235, 0xA5, 64, 32));
++    assert(k1 != eng_texmod_key(0x1234, 0xA5, 32, 64));
++    assert(k1 != eng_texmod_key(0x1234, 0xA6, 64, 32));
++    assert(k1 == eng_texmod_key(0x1234, 0x85, 64, 32));      /* the LN bit (0x20) does not count */
++
++    /* ---- packs: order, nesting, a missing one ---- */
++    char root[] = "/tmp/texpacks_XXXXXX";
++    assert(mkdtemp(root));
++    char p[700];
++    snprintf(p, sizeof p, "%s/hd", root);              mkdir(p, 0755);
++    snprintf(p, sizeof p, "%s/hd/ui", root);           mkdir(p, 0755);
++    snprintf(p, sizeof p, "%s/base", root);            mkdir(p, 0755);
++    snprintf(p, sizeof p, "%s/hd/1111111111111111_16x8.png", root);     touch(p);
++    snprintf(p, sizeof p, "%s/hd/ui/2222222222222222_4x4.png", root);   touch(p);
++    snprintf(p, sizeof p, "%s/base/1111111111111111_8x8.png", root);    touch(p);   /* hd wins */
++    snprintf(p, sizeof p, "%s/base/3333333333333333_8x8.png", root);    touch(p);
++    snprintf(p, sizeof p, "%s/base/readme.txt", root);                  touch(p);
++    setenv("PS3_MODS_DIR", root, 1);
++    setenv("PS3_MODS", " hd, base ,nothere", 1);
++    unsetenv("PS3_MODS_DUMP");
++    reset_mods();
++    assert(eng_mods_wanted() && s_mods.on && s_mods.npacks == 2 && s_mods.n == 3);
++    assert(eng_mod_find(0x1111111111111111ull)->pack == 0);
++    assert(eng_mod_find(0x2222222222222222ull)->pack == 0);
++    assert(eng_mod_find(0x3333333333333333ull)->pack == 1);
++    assert(!eng_mod_find(0x4444444444444444ull));
++
++    /* ---- a replacement: RGBA8 at its own size, mips down to 1x1 ---- */
++    memset(&st, 0, sizeof st);
++    u32 h = eng_texmod_apply(0x1111111111111111ull, 0xA5, 64, 32, 7, 0xAAE4);
++    assert(h && st.n_create == 1 && st.created_fmt == RSX_BE_FMT_R8G8B8A8);
++    assert(st.created_w == 16 && st.created_h == 8 && st.created_mips == 5);   /* 16,8,4,2,1 */
++    assert(st.created_remap == 0xAAE4 && st.created_rsx_fmt == 0xA5);          /* the original's sampling */
++    assert(st.n_upload == 5 && st.up_w[4] == 1 && st.up_h[4] == 1 && st.up_mip[4] == 4);
++    assert(st.first_texel[0] == 10 && st.first_texel[3] == 40);
++    /* no mips in the original: none in the replacement */
++    memset(&st, 0, sizeof st);
++    assert(eng_texmod_apply(0x2222222222222222ull, 0xA5, 4, 4, 1, 0) && st.created_mips == 1 && st.n_upload == 1);
++    /* unnormalised coordinates (0x40): the size must stay */
++    memset(&st, 0, sizeof st);
++    assert(eng_texmod_apply(0x3333333333333333ull, 0xA5 | 0x40, 4, 4, 1, 0) == 0 && st.n_create == 0);
++    assert(eng_mod_find(0x3333333333333333ull)->bad);
++    assert(eng_texmod_apply(0x3333333333333333ull, 0xA5, 8, 8, 1, 0) == 0);   /* bad stays bad: no retry */
++    /* not in any pack */
++    assert(eng_texmod_apply(0x4444444444444444ull, 0xA5, 4, 4, 1, 0) == 0);
++
++    /* ---- the box filter ---- */
++    { const u8 src[2 * 2 * 4] = { 0,0,0,0,  4,8,12,16,  8,16,24,32,  12,24,36,48 };
++      u8 dst[4];
++      eng_rgba_half(src, 2, 2, dst, 1, 1);
++      assert(dst[0] == 6 && dst[1] == 12 && dst[2] == 18 && dst[3] == 24); }
++
++    /* ---- DXT1 for the dump: white/black palette ---- */
++    { const u8 blk[8] = { 0xFF, 0xFF, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00 };   /* texel 1 = index 1 */
++      u8 rgba[4 * 4 * 4];
++      eng_bc_decode(blk, 8, 4, 4, RSX_TEXFMT_BC1, rgba);
++      assert(rgba[0] == 255 && rgba[3] == 255);                 /* texel 0: c0 white */
++      assert(rgba[4] == 0 && rgba[5] == 0 && rgba[7] == 255); } /* texel 1: c1 black */
++
++    /* ---- end to end: a guest texture, replaced by content ---- */
++    vm_base = (u8*)calloc(2u << 20, 1);
++    const u32 off = 0x1000, W = 16, H = 16, FMT = 0xA5;        /* A8R8G8B8, linear */
++    for (u32 i = 0; i < W * H; i++) { vm_base[off + i * 4] = 0xFF; vm_base[off + i * 4 + 1] = (u8)i; }
++    int readable = 0;
++    const u64 content = eng_texture_content_hash(RSX_LOCATION_MAIN, off, W * H * 4, &readable);
++    assert(readable);
++    const u64 key = eng_texmod_key(content, FMT, W, H);
++    snprintf(p, sizeof p, "%s/base/%016llx_32x32.png", root, (unsigned long long)key);
++    touch(p);
++    char dump[700];
++    snprintf(dump, sizeof dump, "%s/dump", root);
++    setenv("PS3_MODS_DUMP", dump, 1);
++    reset_mods();
++    memset(&st, 0, sizeof st);
++    u32 hnd = eng_texture_upload(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1, 0);
++    assert(hnd && st.created_w == 32 && st.created_h == 32);   /* the pack's, not the guest's */
++    assert(st.n_save == 1 && st.saved_w == W && st.saved_h == H);   /* and the original dumped */
++    { char want[700]; snprintf(want, sizeof want, "%s/%016llx.png", dump, (unsigned long long)key);
++      assert(!strcmp(st.saved_path, want)); }
++    /* the game rewrites the texture: a new key, no replacement, the original
++     * uploaded and dumped once */
++    vm_base[off] ^= 0x5A;
++    memset(&st, 0, sizeof st);
++    hnd = eng_texture_upload(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1, 0);
++    assert(hnd && st.created_w == W && st.created_h == H && st.n_save == 1);
++    memset(&st, 0, sizeof st);
++    eng_texture_upload(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1, 0);
++    assert(st.n_save == 0);                                    /* once a key */
++
++    /* ---- through the cache, with in-place uploads (texture_upload_ordered):
++     * a pack's image is never overwritten with the guest's bytes, and a
++     * texture the game turns into a replaced one gets the pack's image ---- */
++    {
++        rsx_draw_backend ordered = stub;
++        ordered.texture_upload_ordered = 1;
++        g.be = &ordered;
++        vm_base[off] ^= 0x5A;                                  /* the bytes the pack replaces */
++        reset_mods();
++#define STCLEAR() do { const u32 next_ = st.next; memset(&st, 0, sizeof st); st.next = next_; } while (0)
++        STCLEAR();
++        g.n_textures = 0;
++        const u32 h1 = eng_texture_slot(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1);
++        assert(h1 && st.created_w == 32 && g.textures[0].modded);
++        /* the game rewrites it: the guest's texture, a new one (not into h1) */
++        vm_base[off] ^= 0x5A; g.frames++;
++        STCLEAR();
++        const u32 h2 = eng_texture_slot(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1);
++        assert(h2 && h2 != h1 && st.n_create == 1 && st.created_w == W && st.n_release == 1);
++        assert(!g.textures[0].modded && g.textures[0].handle == h2);
++        /* and back: in place was offered, the pack's image comes back on its own */
++        vm_base[off] ^= 0x5A; g.frames++;
++        STCLEAR();
++        const u32 h3 = eng_texture_slot(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1);
++        assert(h3 && h3 != h2 && st.created_w == 32 && st.n_release == 1 && g.textures[0].modded);
++        assert(g.textures[0].handle == h3);
++        /* a guest texture rewritten while not replaced stays in place */
++        vm_base[off] ^= 0x5A; g.frames++;
++        STCLEAR();
++        (void)eng_texture_slot(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1);
++        vm_base[off + 4] ^= 0x11; g.frames++;
++        STCLEAR();
++        const u32 h5 = eng_texture_slot(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1);
++        assert(h5 == g.textures[0].handle && st.n_create == 0 && st.n_release == 0 && st.n_upload == 1);
++        vm_base[off + 4] ^= 0x11;
++#undef STCLEAR
++        g.n_textures = 0;
++        g.be = &stub;
++    }
++
++    /* ---- off: nothing runs ---- */
++    unsetenv("PS3_MODS");
++    unsetenv("PS3_MODS_DUMP");
++    reset_mods();
++    assert(!eng_mods_wanted());
++    memset(&st, 0, sizeof st);
++    hnd = eng_texture_upload(RSX_LOCATION_MAIN, off, FMT, W, H, 1, W * 4, 0, 0xAAE4, 1, 0);
++    assert(hnd && st.n_load == 0 && st.n_save == 0 && st.created_w == W);
++
++    reset_mods();
++    snprintf(p, sizeof p, "rm -rf '%s'", root);
++    if (system(p) != 0) fprintf(stderr, "could not remove %s\n", root);
++    printf("test_texture_packs: ok\n");
 +    return 0;
 +}
 diff --git a/libs/video/tests/test_vertex_remap.c b/libs/video/tests/test_vertex_remap.c
