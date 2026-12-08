@@ -38,6 +38,11 @@ export interface Settings {
   grain: number;
   lutPath: string;
   lutStrength: number;
+  lutPreset: string;
+  shadows: number;
+  midtones: number;
+  highlights: number;
+  clarity: number;
   inputMode: string;
   mouse: boolean;
   mouseSens: number;
@@ -531,6 +536,11 @@ function bindSettings() {
   bindRange("vignette", "vignette", pct);
   bindRange("grain", "grain", pct);
   bindRange("lut-strength", "lutStrength", (v) => `${Math.round(v * 100)}%`);
+  bindSelect("lut-preset", "lutPreset");
+  bindRange("shadows", "shadows", signedPct);
+  bindRange("midtones", "midtones", signedPct);
+  bindRange("highlights", "highlights", signedPct);
+  bindRange("clarity", "clarity", signedPct);
   bindRange("mouse-sens", "mouseSens", (v) => `${v.toFixed(2)}×`);
   bindRange("mouse-dz", "mouseDeadzone", (v) => String(v));
   bindRange("rumble-strength", "rumbleStrength", (v) => `${v}%`);
@@ -643,6 +653,11 @@ const DEFAULTS: Partial<Settings> = {
   grain: 0,
   lutPath: "",
   lutStrength: 1,
+  lutPreset: "",
+  shadows: 0,
+  midtones: 0,
+  highlights: 0,
+  clarity: 0,
   inputMode: "both",
   mouse: false,
   mouseSens: 1,
@@ -693,7 +708,7 @@ function syncDependent() {
   for (const id of ["pad-light", "pad-light-hit"]) $<HTMLInputElement>(id).disabled = !settings.padLightOn;
   for (const id of ["pad-gyro-mode", "pad-gyro-invert"]) $<HTMLInputElement>(id).disabled = !(settings.padGyro > 0);
   $<HTMLInputElement>("audio-volume").disabled = settings.audioMute;
-  $<HTMLInputElement>("lut-strength").disabled = !settings.lutPath;
+  $<HTMLInputElement>("lut-strength").disabled = !settings.lutPath && !settings.lutPreset;
   $<HTMLButtonElement>("lut-clear").disabled = !settings.lutPath;
   for (const id of ["ffmpeg-avcodec", "ffmpeg-avutil", "pick-avcodec", "pick-avutil"]) ($(id) as HTMLInputElement).disabled = !settings.video;
 }

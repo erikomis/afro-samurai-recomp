@@ -114,6 +114,16 @@ pub struct Settings {
     /// of it (PS3_LUT_STRENGTH, 0..1).
     pub lut_path: String,
     pub lut_strength: f32,
+    /// PS3_LUT_PRESET: a built-in grade (warm, cool, film, vivid) used
+    /// instead of the file; "" = none.
+    pub lut_preset: String,
+    /// PS3_SHADOWS, PS3_MIDTONES, PS3_HIGHLIGHTS: the tone curve, each
+    /// -1 .. 0 (off) .. 1.
+    pub shadows: f32,
+    pub midtones: f32,
+    pub highlights: f32,
+    /// PS3_CLARITY: local contrast, -1 .. 0 (off) .. 1.
+    pub clarity: f32,
     /// PS3_INPUT_MODE: "both" (the default), "controller" or "keyboard".
     /// (Before it, a `keyboard` switch: see `parse_settings`.)
     pub input_mode: String,
@@ -229,6 +239,11 @@ impl Default for Settings {
             grain: 0.0,
             lut_path: String::new(),
             lut_strength: 1.0,
+            lut_preset: String::new(),
+            shadows: 0.0,
+            midtones: 0.0,
+            highlights: 0.0,
+            clarity: 0.0,
             input_mode: "both".into(),
             mouse: false,
             mouse_sens: 1.0,
@@ -295,6 +310,11 @@ fn data_root() -> PathBuf {
     } else {
         std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("afro-samurai-recomp")
     }
+}
+
+/// The built-in LUTs the game knows (rsx_metal_backend.m, PS3_LUT_PRESET).
+fn valid_lut_preset(v: &str) -> Option<&'static str> {
+    ["warm", "cool", "film", "vivid"].into_iter().find(|p| *p == v.trim())
 }
 
 /// Where texture packs live (PS3_MODS_DIR): <data>/mods.
@@ -1292,10 +1312,19 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
         set("PS3_GRAIN", format!("{:.2}", s.grain.min(1.0)));
     }
     let lut = s.lut_path.trim();
+    let preset = valid_lut_preset(&s.lut_preset);
     if !lut.is_empty() {
         set("PS3_LUT", lut.to_string());
-        if s.lut_strength < 0.995 {
-            set("PS3_LUT_STRENGTH", format!("{:.2}", s.lut_strength.clamp(0.0, 1.0)));
+    }
+    if let Some(p) = preset {
+        set("PS3_LUT_PRESET", p.into());
+    }
+    if (preset.is_some() || !lut.is_empty()) && s.lut_strength < 0.995 {
+        set("PS3_LUT_STRENGTH", format!("{:.2}", s.lut_strength.clamp(0.0, 1.0)));
+    }
+    for (k, v) in [("PS3_SHADOWS", s.shadows), ("PS3_MIDTONES", s.midtones), ("PS3_HIGHLIGHTS", s.highlights), ("PS3_CLARITY", s.clarity)] {
+        if v.abs() >= 0.005 {
+            set(k, format!("{:.2}", v.clamp(-1.0, 1.0)));
         }
     }
     // Input: the controls file (always, when there is one: the runtime's
@@ -1667,6 +1696,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_WINDOW_MODE",      // the window's modes, the screen, vsync
     "PS3_AA",               // the present pass: AA, sharpen, vibrance, contrast
     "PS3_GRAIN",            // vignette, grain and the colour LUT
+    "PS3_CLARITY",          // the tone curve and clarity
     "PS3_RES_SCALE",        // internal resolution
     "PS3_UPSCALE",          // MetalFX
     "PS3_AUDIO_VOLUME",     // volume, mute and output device
@@ -3353,6 +3383,22 @@ mod tests {
         assert!(e["PS3_MODS_DUMP"].ends_with("afro-samurai-recomp/texture-dump"));
         st.mods.clear();
         st.mods_dump = false;
+        // the tone curve, clarity and the LUT preset
+        for k in ["PS3_SHADOWS", "PS3_MIDTONES", "PS3_HIGHLIGHTS", "PS3_CLARITY", "PS3_LUT_PRESET", "PS3_LUT_STRENGTH"] {
+            assert!(!env(&st).contains_key(k), "{k}");
+        }
+        st.shadows = 0.3;
+        st.highlights = -4.0;
+        st.clarity = 0.25;
+        st.midtones = 0.001;
+        st.lut_preset = "film".into();
+        st.lut_strength = 0.5;
+        let e = env(&st);
+        assert_eq!((e["PS3_SHADOWS"].as_str(), e["PS3_HIGHLIGHTS"].as_str(), e["PS3_CLARITY"].as_str()), ("0.30", "-1.00", "0.25"));
+        assert!(!e.contains_key("PS3_MIDTONES"));
+        assert_eq!((e["PS3_LUT_PRESET"].as_str(), e["PS3_LUT_STRENGTH"].as_str()), ("film", "0.50"));
+        st.lut_preset = "sepia".into();
+        assert!(!env(&st).contains_key("PS3_LUT_PRESET") && !env(&st).contains_key("PS3_LUT_STRENGTH"));
         st.overlay = false;
         let e = env(&st);
         assert_eq!(e["PS3_OVERLAY"], "0");
