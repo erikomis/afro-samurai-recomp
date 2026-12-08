@@ -287,22 +287,33 @@ a port bug and a bug of the original game are different things.
 - [ ] Ultrawide, if the camera and the HUD allow it. Investigated
   (2026-12-08), not done. The game takes its projection's aspect from a
   table of the video modes in its data (`0x8DB100`: 16:9, then 4:3 at
-  `0x8DB108`, after the refresh rates), read once at boot and copied (a
-  read watchpoint from 5 s on, through the level load, never fired). Set
-  to 21:9 from the start (`AFRO_MEMSCAN` freeze) the bridge frame keeps
-  its width and loses height: the game holds the horizontal field of view
-  and derives the vertical one (vert-). Hor+ needs, as in inFAMOUS 2: the
-  horizontal FOV (or the copy of this aspect) found and widened, so the
-  game's culling widens with it; anamorphic render targets in the backend
-  (`PS3_RES_SCALE`'s path with x and y apart); and the HUD kept 16:9.
+  `0x8DB108`, after the refresh rates), read once at boot. Set to 21:9
+  from the start (`AFRO_MEMSCAN` freeze) the frame keeps its width and
+  loses height (vert-): the camera holds a **horizontal** field of view.
+  That field is found: the `afro::ChaseCamera` object (vtable `0x8A2F50`)
+  keeps it in degrees at **+0x60** (83.27 by default; near 0.1 at +0x64,
+  far 10000 at +0x68, position at +0x30, look-at point at +0x40), written
+  once when the camera is set up (`func_00188290`), not every frame. The
+  hor+ recipe was checked on the bridge: aspect 2.333 plus that field at
+  98.8 degrees (2·atan(tan(83.27°/2)·2.333/1.778)) gives the 16:9 frame's
+  height with more at the sides. Still to do: apply it to every camera
+  (locked, animated and cutscene cameras have their own objects), anamorphic
+  render targets in the backend (`PS3_RES_SCALE`'s path with x and y apart),
+  and the HUD kept 16:9. The static default (`0x8C6AA8`, 83.27 / 0.1 /
+  10000) is not where the chase camera takes its value from.
 
 ### Frame rate
 
-- [ ] 60 fps as an experimental mode, only after mapping what is tied to the
-  frame rate (physics, animation, scripts, timers, QTEs, the camera). There
-  was no room for it when measured (2026-11-13, before the vertex cache):
-  with the clock doubled the village reached 23.5 fps. Frame generation, in
-  the launcher section below, shows 60 without touching the game's logic.
+- [ ] 60 fps as an experimental mode. There was no room for it when
+  measured (2026-11-13, before the vertex cache): with the clock doubled the
+  village reached 23.5 fps. Frame generation, in the launcher section
+  below, shows 60 without touching the game's logic. Mapped (2026-12-08):
+  the game's own clocks follow the vblank, not the frames drawn. A game-time
+  float (with a few hundred copies around `0x00A7DC4C`) advanced 0.99 s per
+  second at 15-20 fps, before and after the flip interval word (`0x967570`)
+  went from 2 to 1. So the logic steps by elapsed time, and running at 60
+  should not speed the game up. What is left is headroom, and checking the
+  parts that may still count frames (animation blends, QTE windows).
 
 ### Camera and controls
 
@@ -315,18 +326,33 @@ a port bug and a bug of the original game are different things.
 ### Game design (optional)
 
 - [ ] Extra checkpoints that restore health, enemies, scripts and flags
-  without softlocks.
+  without softlocks. Mapped (2026-12-08): checkpoints are level entities,
+  `afro::ent::EntCheckPoint` (vtable `0x8B4D18`, its own methods at
+  `0x3B3370`-`0x3B3D48`), ten of them in the village, each with an id at
+  +0x20 (9, 20, 21...). Dying reloads the level from the last one without
+  touching the disc (no `cellSaveData` call). The save (`AFRO_0.SAV`, 2849
+  bytes, `cellSaveDataAutoSave2` from the save manager `func_0046B100`,
+  reached only through a pointer) holds the level path and, at 0x94, 20:
+  the id of the checkpoint the Continue starts from.
 - [ ] An optional boss balance (telegraphs, damage, timing). First step
   (2026-11-14): **game speed** (`AFRO_GAME_SPEED=50-100`, the slider under
   Game > Assist in the launcher). Below 100% everything slows alike, the
   attack tells and the window to answer them included; the sound keeps its
   pitch. Measured in the village: 29.3 fps at 100%, 22.4 at 75% (p50
   44.5 ms, deviation 2.9). It is a blunt tool: it changes no damage and no
-  single boss. Scaling the damage taken needs the place where the game
-  keeps Afro's health: `port/memscan.cpp` (`AFRO_MEMSCAN`) is the memory
-  scanner written for that; three searches (values that fall while he is
-  beaten) have not isolated the address yet. No boss has been reached in
-  this port, so none of this has been tried against one.
+  single boss. Afro's health is found (2026-12-08). It lives in a
+  component at `0x900AEE00` (same address every run): +0 is current health
+  (100 full), +4 a meter that grows with play. `afro::Player` (vtable
+  `0x8C04A8`) points to it at +0x7AC and copies it every frame into
+  +0x264 (current), +0x268 (max) and +0x26C (previous), clamped to the
+  max (`func_005E0348`). The HUD gets it through `func_00428348`. Every
+  change goes through `AddHealth(component, delta)` (`func_005E5358`,
+  clamped to a max that grows with level). The hits Afro takes come from
+  the per-frame hit processing `func_002433D8`, which calls it with
+  `-(f29 · multiplier)` at `0x24543C`. All of these are direct calls, so a
+  damage option needs a re-lift with an instruction patch there
+  (`--insn-patches`). Wrapping the virtual take-damage `0x623288` does
+  nothing: nothing calls it. No boss has been reached in this port yet.
 - [ ] A move list and combo feedback; skippable cutscenes where the state
   after them is safe to set up. The boot movies already skip with START (the
   menu in about 18 s instead of 85 or more); the in-level cutscenes have not

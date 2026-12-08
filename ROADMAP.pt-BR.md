@@ -302,24 +302,34 @@ bug do port e bug do jogo original são coisas diferentes.
 - [ ] Ultrawide, se a câmera e o HUD permitirem. Investigado (08/12/2026),
   não feito. O jogo tira o aspecto da projeção de uma tabela dos modos de
   vídeo nos seus dados (`0x8DB100`: 16:9, depois 4:3 em `0x8DB108`, logo
-  após as taxas de atualização), lida uma vez no boot e copiada (um
-  watchpoint de leitura a partir de 5 s, passando pelo carregamento da
-  fase, nunca disparou). Posto em 21:9 desde o início (freeze do
-  `AFRO_MEMSCAN`), o quadro da ponte mantém a largura e perde altura: o
-  jogo guarda o campo de visão horizontal e deriva o vertical (vert-).
-  Hor+ precisa, como no inFAMOUS 2: achar e alargar o FOV horizontal (ou a
-  cópia desse aspecto), para o culling do jogo alargar junto; alvos de
+  após as taxas de atualização), lida uma vez no boot. Posto em 21:9 desde
+  o início (freeze do `AFRO_MEMSCAN`), o quadro mantém a largura e perde
+  altura (vert-): a câmera guarda um campo de visão **horizontal**. Esse
+  campo foi achado: o objeto `afro::ChaseCamera` (vtable `0x8A2F50`) o
+  guarda em graus em **+0x60** (83,27 por padrão; near 0,1 em +0x64, far
+  10000 em +0x68, posição em +0x30, ponto observado em +0x40), escrito uma
+  vez quando a câmera é montada (`func_00188290`), não a cada quadro. A
+  receita de hor+ foi conferida na ponte: aspecto 2,333 mais esse campo em
+  98,8 graus (2·atan(tan(83,27°/2)·2,333/1,778)) dá a altura do quadro
+  16:9 com mais coisa dos lados. Falta: aplicar a todas as câmeras (as
+  travadas, as animadas e as das cutscenes têm objetos próprios), alvos de
   render anamórficos no backend (o caminho do `PS3_RES_SCALE` com x e y
-  separados); e o HUD mantido em 16:9.
+  separados) e o HUD mantido em 16:9. O padrão estático (`0x8C6AA8`,
+  83,27 / 0,1 / 10000) não é de onde a câmera de perseguição tira o valor.
 
 ### Taxa de quadros
 
-- [ ] 60 fps como modo experimental, só depois de mapear o que depende da
-  taxa de quadros (física, animação, scripts, temporizadores, QTEs, a
-  câmera). Não havia folga quando medi (13/11/2026, antes do cache de
-  vértices): com o relógio dobrado a vila chegou a 23,5 fps. A geração de
-  quadros, na seção do launcher abaixo, mostra 60 sem mexer na lógica do
-  jogo.
+- [ ] 60 fps como modo experimental. Não havia folga quando medi
+  (13/11/2026, antes do cache de vértices): com o relógio dobrado a vila
+  chegou a 23,5 fps. A geração de quadros, na seção do launcher abaixo,
+  mostra 60 sem mexer na lógica do jogo. Mapeado (08/12/2026): os relógios
+  do próprio jogo seguem o vblank, não os quadros desenhados. Um float de
+  tempo de jogo (com algumas centenas de cópias perto de `0x00A7DC4C`)
+  andou 0,99 s por segundo a 15-20 fps, antes e depois de a palavra do
+  intervalo de flip (`0x967570`) ir de 2 para 1. Então a lógica avança pelo
+  tempo decorrido, e rodar a 60 não deve acelerar o jogo. O que falta é
+  folga de desempenho e conferir as partes que ainda podem contar quadros
+  (blends de animação, janelas de QTE).
 
 ### Câmera e controles
 
@@ -333,18 +343,34 @@ bug do port e bug do jogo original são coisas diferentes.
 ### Design do jogo (opcional)
 
 - [ ] Checkpoints extras que restaurem vida, inimigos, scripts e flags sem
-  softlocks.
+  softlocks. Mapeado (08/12/2026): checkpoints são entidades da fase,
+  `afro::ent::EntCheckPoint` (vtable `0x8B4D18`, métodos próprios em
+  `0x3B3370`-`0x3B3D48`), dez deles na vila, cada um com um id em +0x20
+  (9, 20, 21...). Morrer recarrega a fase do último sem tocar no disco
+  (nenhuma chamada a `cellSaveData`). O save (`AFRO_0.SAV`, 2849 bytes,
+  `cellSaveDataAutoSave2` a partir do gerenciador de save
+  `func_0046B100`, alcançado só por ponteiro) guarda o caminho da fase e,
+  em 0x94, 20: o id do checkpoint de onde o Continue começa.
 - [ ] Um balanceamento opcional dos chefes (avisos de ataque, dano, timing).
   Primeiro passo (14/11/2026): **velocidade do jogo** (`AFRO_GAME_SPEED=50-100`,
   o controle em Jogo > Assistência no launcher). Abaixo de 100% tudo fica
   mais lento por igual, inclusive os avisos de ataque e a janela para
   responder; o som mantém o tom. Medido na vila: 29,3 fps a 100%, 22,4 a
   75% (p50 44,5 ms, desvio 2,9). É um instrumento grosso: não mexe em dano
-  nem em um chefe só. Para escalar o dano recebido falta achar onde o jogo
-  guarda a vida do Afro: o `port/memscan.cpp` (`AFRO_MEMSCAN`) é o scanner
-  de memória feito para isso; três buscas (valores que caem enquanto ele
-  apanha) ainda não isolaram o endereço. Nenhum chefe foi alcançado neste
-  port, então nada disto foi provado contra um.
+  nem em um chefe só. A vida do Afro foi achada (08/12/2026). Ela fica
+  num componente em `0x900AEE00` (mesmo endereço em toda execução): +0 é
+  a vida atual (100 cheia), +4 um medidor que cresce ao jogar. O
+  `afro::Player` (vtable `0x8C04A8`) aponta para ele em +0x7AC e a copia
+  a cada quadro para +0x264 (atual), +0x268 (máxima) e +0x26C (anterior),
+  limitada à máxima (`func_005E0348`). O HUD a recebe por
+  `func_00428348`. Toda mudança passa por `AddHealth(componente, delta)`
+  (`func_005E5358`, limitada a uma máxima que cresce com o nível). Os
+  golpes que o Afro leva vêm do processamento de golpes por quadro
+  `func_002433D8`, que a chama com `-(f29 · multiplicador)` em
+  `0x24543C`. São todas chamadas diretas, então uma opção de dano precisa
+  de um re-lift com um patch de instrução ali (`--insn-patches`).
+  Envolver o take-damage virtual `0x623288` não faz nada: ninguém o
+  chama. Nenhum chefe foi alcançado neste port ainda.
 - [ ] Uma lista de golpes e feedback de combos; cutscenes puláveis onde o
   estado depois delas for seguro de montar. Os vídeos do boot já
   são pulados com START (o menu em uns 18 s em vez de 85 ou mais); as
