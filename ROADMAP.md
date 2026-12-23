@@ -64,10 +64,13 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 ## Done
 
   Measured again on v20 (2026-12-23, village fight, 45 s, `PS3_FTRACE`):
-  p50 33.7 ms (the 30 fps pace), p95 40 ms; one 51 ms frame every ~4 s (a
-  missed flip, 29.75 fps). The 0.5-0.8 s stalls in that run were the Mac
-  out of memory (swap full from other sessions: every thread stopped at
-  once), not the game.
+  p50 33.7 ms (the 30 fps pace), p95 40 ms. The 51 ms frame every 4.0 s
+  seen first was the probe's own frame dump (a read-back and a 2.7 MB file
+  every 120 presents); with it off (`tools/probe.sh` now turns it off in
+  traced runs): 29.85 fps, p99 43 ms, 3 frames over 50 ms in 45 s, all in
+  one burst as the fight starts. The 0.5-0.8 s stalls in the first run
+  were the Mac out of memory (swap full from other sessions: every thread
+  stopped at once), not the game.
 - [x] The disc inventoried ([`docs/game-manifest.md`](docs/game-manifest.md)):
   `BLUS30264` v01.00, no game update, the engine (Namco Bandai's NTG, not
   UE3), the middleware (Bink, FMOD Ex, NavPower, EDGE), 156 imports from 12

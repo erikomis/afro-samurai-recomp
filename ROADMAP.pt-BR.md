@@ -244,10 +244,14 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   a cópia dos vértices para o buffer do quadro e a ligação de texturas; o
   mixer do FMOD ocupa quase um núcleo inteiro; o streaming ainda não foi
   perfilado. Medido de novo no v20 (23/12/2026, luta na vila, 45 s, `PS3_FTRACE`):
-  p50 33,7 ms (o ritmo de 30), p95 40 ms; um quadro de 51 ms a cada ~4 s
-  (um flip perdido, 29,75 fps). As paradas de 0,5-0,8 s dessa medição
-  foram o Mac sem memória (swap cheio por outras sessões: todas as threads
-  pararam juntas), não o jogo.
+  p50 33,7 ms (o ritmo de 30), p95 40 ms. O quadro de 51 ms a cada 4,0 s
+  visto primeiro era a captura de quadros do próprio probe (uma leitura de
+  volta e um arquivo de 2,7 MB a cada 120 apresentações); sem ela (o
+  `tools/probe.sh` agora a desliga nas medições com trace): 29,85 fps, p99
+  43 ms, 3 quadros acima de 50 ms em 45 s, todos num trecho só quando a
+  luta começa. As paradas de 0,5-0,8 s da primeira medição foram o Mac sem
+  memória (swap cheio por outras sessões: todas as threads pararam
+  juntas), não o jogo.
 - [x] O toolkit v0.20 (`AFRO_TOOLKIT=v20`, 23/12/2026): na luta da vila,
   no Mac, 30 estável (média 29,85-29,96 em 90 s, nenhum segundo abaixo de
   29). O código mais pesado é o job de skinning (`job_8B2B4776E3A079D8`,

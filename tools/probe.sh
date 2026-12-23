@@ -24,8 +24,16 @@ log=$out/$label.log
 # Muted (PS3_AUDIO_MUTE=1): the owner is at the Mac and hears a test run
 # otherwise; the title's audio still runs, paced as always. PS3_AUDIO_MUTE=0
 # after the label and seconds brings the sound back.
+# The frame dump reads the picture back and writes 2.7 MB every 120 presents
+# (4 s at 30 fps): a 50 ms hitch every 4 s in a frame-time trace. A run
+# with PS3_FTRACE in its variables gets no periodic dump (PROBE_DUMP=1 keeps
+# it); PS3RECOMP_METAL_FRAME_DUMP_EVERY takes at most 1000000.
+dump_every=()
+if [[ " $* " == *" PS3_FTRACE="* && "${PROBE_DUMP:-0}" != 1 ]]; then
+    dump_every=(PS3RECOMP_METAL_FRAME_DUMP_EVERY=1000000)
+fi
 caffeinate -i "$here/run.sh" PS3RECOMP_METAL_HEADLESS=1 PS3_AUDIO_MUTE=1 \
-    PS3RECOMP_METAL_FRAME_DUMP="$out/$label.ppm" "$@" > "$log" 2>&1 &
+    PS3RECOMP_METAL_FRAME_DUMP="$out/$label.ppm" $dump_every "$@" > "$log" 2>&1 &
 pid=$!
 echo "probe: pid $pid, log $log"
 t=0
