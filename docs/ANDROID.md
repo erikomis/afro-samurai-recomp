@@ -136,6 +136,11 @@ Afro's defaults differ from the other ports' from the first build:
 | Vulkan sub-buffers (one command buffer per 32 draws on Adreno) | on | on (toolkit default) | `VK_SUB_BATCH_MAX=0` for the A/B (inF2 alone: 11 -> 13.35 fps; it was the pacer there). Watch for white silhouettes: R1 needed the sub-buffers on its 2560x720 target |
 | thread placement (CPU affinity) | inF2: RSX on prime, SPU and main on noslow | off (R2 measured worse pinned, HS neutral, inF1 +20%) | `AFRO_THREAD_PLACE=1`, `AFRO_MAIN_CPUS`, `AFRO_RSX_CPUS`, `AFRO_WORKER_CPUS`, `AFRO_REST_CPUS` (`prime`, `fast`, `noslow`, `slow`, `all`, `2-6`) |
 | scheduler report | | off | `AFRO_SCHEDSTAT=1`: every 10 s, run % and runnable-waiting % per busy thread; tells "short of a core" from "blocked" |
+| RSX engine CPU (inF2's rsx_cpu ports) | | `RSX_DSP_DIRECT=1` (digest-exact); the rest off | `PS3RECOMP_ENG_TEX_MEMO=2` first (verify, look for 0 mismatches), then `=1`; `PS3RECOMP_ENG_PLAN_LAYOUT=1`, `_TOPO_FAST=1`, `_TEXHASH_LANES=1`; inF2: RSX thread -13% on its Mac |
+| indexed draws in a batch | one index-buffer bind per draw | | `VK_IB_FIRSTINDEX=1` for the A/B |
+| SPURS job local store | calloc + 2 copies of 256 KB per job | built in place (exact) | `SPURS_JOB_LS_KEEP=0` also drops the post-run copy (the SPU printf service; Afro never called it in a fight) |
+| MFC slot release | every context's lookup cache invalidated | same | `SPU_MFC_RELEASE_LOCAL=1` for the A/B (no gain measured on the Mac) |
+| guest usleep polls | | | `PS3_USLEEP_STATS=5`: counts per caller (inF2 found 12k wakeups/s on its main thread) |
 
 The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten
 wakeups a second) and AfroActivity (sustained mode, the vote, GameState).
