@@ -405,8 +405,12 @@ bug do port e bug do jogo original são coisas diferentes.
   dano (23/12/2026, Jogo > Assistência no launcher): **dano causado**
   (`AFRO_DAMAGE_DEALT=50-400`) envolve o tratador de golpes dos outros
   personagens, `func_002249C0(this, alvo, dano)`, alcançado só pela vtable
-  +0xE4, e escala o dano a menos que o alvo seja o jogador; carrega e
-  aparece no log jogando, mas a escala em si ainda não foi medida. **Dano
+  +0xE4, e escala o dano a menos que o alvo seja o jogador. Medido na
+  luta da vila (`obj` do memscan em `afro::Character`, vtable `0x8A3B08`, a
+  cada 3 s com o Afro atacando; a vida de um inimigo fica em +0x264, a
+  máxima em +0x268, 80 ali): a 100% os golpes tiram 5, 15 ou 25 e nenhum
+  inimigo cai em 60 s; a 1000% um 5 vira 50 (80 → 30), outros vão de 80 a
+  0 de uma vez e quatro inimigos somem. **Dano
   recebido** (`AFRO_DAMAGE_TAKEN=0-200`) escala os deltas negativos do
   AddHealth, então a cura não muda. O AddHealth tem 11 chamadas diretas,
   então precisa de uma chamada posta no lift: `tools/apply_ppu_hooks.py` (o

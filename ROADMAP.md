@@ -387,8 +387,11 @@ a port bug and a bug of the original game are different things.
   launcher): **damage dealt** (`AFRO_DAMAGE_DEALT=50-400`) wraps the hit
   handler of the other characters, `func_002249C0(this, target, damage)`,
   reached through vtable +0xE4 only, and scales the damage unless the
-  target is the player; it loads and logs in play, but the scaling itself
-  is not measured yet. **Damage taken** (`AFRO_DAMAGE_TAKEN=0-200`) scales
+  target is the player. Measured in the village fight (memscan `obj` on
+  `afro::Character`, vtable `0x8A3B08`, every 3 s while Afro attacks; an
+  enemy's health is at +0x264, its max at +0x268, 80 there): at 100% the
+  hits take 5, 15 or 25 and no enemy falls in 60 s; at 1000% a 5 becomes
+  50 (80 → 30), others go 80 → 0 at once and four enemies are gone. **Damage taken** (`AFRO_DAMAGE_TAKEN=0-200`) scales
   the negative deltas of AddHealth, so healing is untouched. AddHealth
   has 11 direct callers, so it needs a call put into the lift:
   `tools/apply_ppu_hooks.py` (the post-lift hook from the inFAMOUS port)
