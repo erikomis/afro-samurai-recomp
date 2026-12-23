@@ -663,6 +663,11 @@ static void afro_defaults(void)
      *     fight, 45 s, Mac: 217% -> 180% of a core, fps unchanged (29.9,
      *     no second under 29). Android sets it in afro_android.cpp. */
     setenv("SPU_FLOAT_RZ", "1", 0);
+    /* SPURS_JOB_LS_KEEP=0  no 256 KB copy of each job's local store after it
+     *     runs (v0.20 toolkit). The copy only serves the SPU printf service
+     *     (sys_spu_thread_read_ls by chain handle); with SPU_LSREAD_TRACE=1 a
+     *     run through boot, menu, a level and a fight called it 0 times. */
+    setenv("SPURS_JOB_LS_KEEP", "0", 0);
     /* Frame pacing (30 fps). The title prepares each frame with
      * cellGcmSetPrepareFlip, folds the returned buffer id into its frame-ready
      * label, flips it from its vblank handler every 2nd vblank with
