@@ -158,7 +158,8 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   contexto de job antigo. As três corrigidas (07/11/2026).
 - [ ] Vigiar os logs por mais alvos de "unresolved indirect call" e
   acrescentar as tabelas deles ao `tools/jumptables.txt` (ou deixar a busca
-  achá-las). Nenhum num teste de 10 minutos até a vila (11/11/2026).
+  achá-las). Nenhum num teste de 10 minutos até a vila (11/11/2026), nem
+  em 30 minutos da luta na vila no v20 (23/12/2026).
 - [x] Os dois jobs conhecidos da cadeia de skinning extraídos do EBOOT no
   rebuild (`tools/extract_jobs.py`), conferidos byte a byte com dumps de execução.
 
@@ -272,7 +273,14 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   (14/11/2026): nenhuma parada, nenhum erro no log, memória entre 1,4 e
   1,5 GB e memória de GPU entre 716 e 733 MB do começo ao fim. O vazamento
   de memória de GPU que o port do inFAMOUS 2 teve não aparece aqui (medido
-  em headless e em janela). Uma hora de jogo de verdade, passando por
+  em headless e em janela). Trinta minutos da luta na vila no toolkit v20
+  (23/12/2026, `PROBE_MEM=30 PROBE_LEAKS=1740`): depois do carregamento, o
+  footprint fica parado em 1,34-1,36 GB, o malloc em 124-151 MB (ele chega
+  a 354 MB enquanto a fase carrega e devolve), a memória de GPU em
+  698-708 MB e a VM do jogo em 367 MB do minuto 3 ao 30. O `leaks` do
+  macOS acha 13 KB sem referência, todos numa conexão XPC do sistema (App
+  Intents), nada do jogo; nenhum "unresolved indirect call" e nenhum erro
+  em 117 mil linhas de log. Uma hora de jogo de verdade, passando por
   várias fases, é a próxima conferência.
 - [x] Um encerramento limpo: fechar a janela, Ctrl+C e SIGTERM saem como o
   Cmd+Q e o Quit Game (REQUEST_EXITGAME, exit 0 após `PS3_QUIT_GRACE_MS`,

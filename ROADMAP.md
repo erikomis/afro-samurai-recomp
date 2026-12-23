@@ -146,7 +146,8 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   (2026-11-07).
 - [ ] Watch the logs for more "unresolved indirect call" targets and add
   their tables to `tools/jumptables.txt` (or let the scan find them). None
-  in a 10-minute run into the village (2026-11-11).
+  in a 10-minute run into the village (2026-11-11), none in 30 minutes of
+  the village fight on v20 (2026-12-23).
 - [x] The two known skinning-chain jobs extracted from the EBOOT at rebuild
   time (`tools/extract_jobs.py`), verified byte-for-byte against runtime dumps.
 
@@ -257,8 +258,14 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   (2026-11-14): no hang, no error in the log, memory between 1.4 and
   1.5 GB and GPU memory between 716 and 733 MB from start to end. The GPU
   memory leak the inFAMOUS 2 port had does not show here (measured
-  headless and in a window). An hour of real play across several levels is
-  the next check.
+  headless and in a window). Thirty minutes of the village fight on the
+  v20 toolkit (2026-12-23, `PROBE_MEM=30 PROBE_LEAKS=1740`): after the
+  load, footprint flat at 1.34-1.36 GB, malloc 124-151 MB (it peaks at
+  354 MB while the level loads and gives it back), GPU heaps 698-708 MB,
+  the guest's VM 367 MB from minute 3 to minute 30. macOS `leaks` finds
+  13 KB unreferenced, all of it in a system XPC connection (App Intents),
+  none in the game; no "unresolved indirect call" and no error in 117k log
+  lines. An hour of real play across several levels is the next check.
 - [x] A clean shutdown: closing the window, Ctrl+C and SIGTERM quit like
   Cmd+Q and Quit Game (REQUEST_EXITGAME, exit 0 after
   `PS3_QUIT_GRACE_MS`, never during a save); before, a closed window left
