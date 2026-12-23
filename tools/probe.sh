@@ -16,7 +16,7 @@ label=${1:?label}; secs=${2:?seconds}; shift 2
 if [ "${PROBE_SLOT:-1}" != 0 ]; then
     AFRO_SLOT_WAIT=1 afro_take_slot "probe $label ${secs}s" || exit 1
 fi
-pid=
+pid= game=
 trap '[ -n "$pid" ] && kill -0 $pid 2>/dev/null && { pkill -TERM -P $pid; kill -TERM $pid; } 2>/dev/null; afro_release_slot' EXIT
 trap 'exit 143' TERM INT HUP
 out=$AFRO_ROOT/cache/probe; mkdir -p "$out"
@@ -35,7 +35,7 @@ snap=${PROBE_SNAP:-0}
 # PROBE_SAMPLE=<s>:<d>: macOS `sample` of the game for <d> seconds from second
 # <s>, every thread's stacks, into <label>.sample.txt (the profile for a
 # scene: the hot lifted functions, which thread runs them).
-samp_at=${PROBE_SAMPLE%%:*} samp_for=${PROBE_SAMPLE##*:}
+samp_at=${${PROBE_SAMPLE:-}%%:*} samp_for=${${PROBE_SAMPLE:-}##*:}
 # CPU seconds of a process (ps time: [dd-]hh:mm:ss.cc or mm:ss.cc).
 probe_cpu() {
     local v=$(ps -o time= -p $1 2>/dev/null | tr -d ' ') d=0 sec=0
@@ -44,19 +44,52 @@ probe_cpu() {
     for part in ${(s.:.)v}; do sec=$(( sec * 60 + ${part%%.*} )); done
     echo $(( d * 86400 + sec ))
 }
+# The game binary among caffeinate's descendants (run.sh and env sit in
+# between; the first child can be a shell, not the game).
+find_game() {
+    [ -n "${game:-}" ] && kill -0 $game 2>/dev/null && return
+    game= ; local kids=$pid k c
+    while [ -n "$kids" ] && [ -z "$game" ]; do
+        for k in ${=kids}; do
+            c=$(ps -o comm= -p $k 2>/dev/null); [ "${c:t}" = AfroSamuraiRecomp ] && { game=$k; break; }
+        done
+        kids=$(for k in ${=kids}; do pgrep -P $k; done)
+    done
+}
+# PROBE_MEM=<s>: every <s> seconds one line into <label>.mem.txt with the
+# game's resident size and its footprint (the dirty memory macOS charges to
+# it), split into malloc, graphics (IOAccelerator/IOSurface, the GPU heaps)
+# and anonymous VM (the guest's address space). A leak shows as a column that
+# keeps climbing over a long run.
+mem_every=${PROBE_MEM:-0}
+probe_mem() {
+    find_game; [ -n "$game" ] || return
+    local rss=$(( $(ps -o rss= -p $game 2>/dev/null | tr -d ' ') / 1024 ))
+    footprint -p $game 2>/dev/null | awk -v t=$t -v rss=$rss '
+        function mb(v, u) { return u == "GB" ? v * 1024 : u == "MB" ? v : u == "KB" ? v / 1024 : v / 1048576 }
+        /Footprint:/ { for (i = 1; i <= NF; i++) if ($i == "Footprint:") fp = mb($(i+1), $(i+2)) }
+        NF >= 8 && $1 ~ /^[0-9.]+$/ {
+            d = mb($1, $2); cat = ""; for (i = 8; i <= NF; i++) cat = cat (i > 8 ? " " : "") $i
+            if (cat ~ /^Malloc/) ma += d
+            else if (cat ~ /IOAccelerator|IOSurface|graphics|GPU/) gx += d
+            else if (cat ~ /VM_ALLOCATE|Untagged|untagged/) vm += d
+        }
+        END { printf "mem t=%ds rss=%dMB footprint=%.0fMB malloc=%.0fMB gfx=%.0fMB vm=%.0fMB\n", t, rss, fp, ma, gx, vm }'
+}
+# PROBE_LEAKS=<s>: macOS `leaks` on the game at second <s> (unreferenced
+# malloc blocks; it pauses the game while it scans) into <label>.leaks.txt.
+leaks_at=${PROBE_LEAKS:--1}
 [ -n "${PROBE_SAMPLE:-}" ] || samp_at=-1
 while kill -0 $pid 2>/dev/null && (( t < secs )); do
     sleep 1; (( t++ ))
+    (( mem_every > 0 && t % mem_every == 0 )) && probe_mem >> "$out/$label.mem.txt"
+    if (( t == leaks_at )); then
+        find_game
+        [ -n "$game" ] && { leaks $game > "$out/$label.leaks.txt" 2>&1 &
+                            echo "probe: leaks on pid $game at ${t}s"; }
+    fi
     if (( t == samp_at )); then
-        # The game binary among caffeinate's descendants (run.sh and env sit
-        # in between; the first child can be a shell, not the game).
-        game= kids=$pid
-        while [ -n "$kids" ] && [ -z "$game" ]; do
-            for k in ${=kids}; do
-                c=$(ps -o comm= -p $k 2>/dev/null); [ "${c:t}" = AfroSamuraiRecomp ] && { game=$k; break; }
-            done
-            kids=$(for k in ${=kids}; do pgrep -P $k; done)
-        done
+        find_game
         # PROBE_NOSAMPLE=1: the CPU window alone (sample suspends the threads
         # to walk their stacks and drags the frame rate down while it runs).
         [ -n "$game" ] && { [ "${PROBE_NOSAMPLE:-0}" = 1 ] ||
