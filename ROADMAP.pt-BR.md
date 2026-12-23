@@ -243,6 +243,15 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   a cópia dos vértices para o buffer do quadro e a ligação de texturas; o
   mixer do FMOD ocupa quase um núcleo inteiro; o streaming ainda não foi
   perfilado.
+- [x] O toolkit v0.20 (`AFRO_TOOLKIT=v20`, 23/12/2026): na luta da vila,
+  no Mac, 30 estável (média 29,85-29,96 em 90 s, nenhum segundo abaixo de
+  29). O código mais pesado é o job de skinning (`job_8B2B4776E3A079D8`,
+  contas de ponto flutuante na SPU); `SPU_FLOAT_RZ=1` (exato) levou o jogo
+  de 217% para 180% de um núcleo, nos mesmos 30. Cada job da SPURS não
+  aloca nem copia mais duas vezes 256 KB de local store
+  (`SPURS_JOB_LS_KEEP=0` tira também a última cópia). Os acessos à local
+  store da SPU compilam sem as sondas de depuração (`SPU_LS_NO_DIAG`;
+  `-DAFRO_SPU_LS_DIAG=ON` as traz de volta).
 - [x] O cache de tradução de shaders guardado entre execuções (o `run.sh`
   definia uma variável que nada lia; agora `PS3RECOMP_MSL_CACHE=cache/msl`):
   pior quadro dos primeiros minutos 481 -> 261 ms.
@@ -465,6 +474,12 @@ bug do port e bug do jogo original são coisas diferentes.
 
 ### Outras plataformas
 
+- [ ] Android (em andamento, docs/ANDROID.md): o toolkit v0.20 com o
+  backend Vulkan. A primeira build do NDK linka (23/12/2026, libmain.so,
+  APK de 172 MB). Padrões pensando no aquecimento (sem travar o clock da
+  GPU, ADPF só nas duas threads do quadro, present FIFO, voto de 30 Hz,
+  alívio térmico); cada alavanca tem sua própria chave para o A/B no
+  tablet. Meta: 720p a 30 estáveis sem chegar a 100 °C.
 - [ ] Windows e Linux, depois que o macOS estiver jogável.
 
 ### Fora do escopo por enquanto

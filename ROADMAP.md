@@ -229,6 +229,14 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   measure on an idle Mac and in other levels. Next costs on the RSX
   thread: the copy of the vertices into the frame's buffer and the texture
   binding; FMOD's mixer takes most of a core; streaming not profiled yet.
+- [x] The v0.20 toolkit (`AFRO_TOOLKIT=v20`, 2026-12-23): in the village
+  fight on the Mac, a steady 30 (29.85-29.96 average over 90 s, no second
+  under 29). The heaviest code is the skinning job (`job_8B2B4776E3A079D8`,
+  SPU float work); `SPU_FLOAT_RZ=1` (exact) took the game from 217% to
+  180% of a core at the same 30. Each SPURS job no longer allocates and
+  copies 256 KB of local store twice (`SPURS_JOB_LS_KEEP=0` drops the
+  last copy too). The local SPU stores build without their debug probes
+  (`SPU_LS_NO_DIAG`, `-DAFRO_SPU_LS_DIAG=ON` brings them back).
 - [x] The shader translation cache kept across runs (`run.sh` set a
   variable nothing read; now `PS3RECOMP_MSL_CACHE=cache/msl`): the worst
   frame of the first minutes 481 -> 261 ms.
@@ -444,6 +452,12 @@ a port bug and a bug of the original game are different things.
 
 ### Other platforms
 
+- [ ] Android (in progress, docs/ANDROID.md): the v0.20 toolkit with the
+  Vulkan backend. The first NDK build links (2026-12-23, libmain.so, APK
+  172 MB). Heat-first defaults (no GPU clock hold, ADPF on the two frame
+  threads only, FIFO present, a 30 Hz vote, thermal easing); every lever
+  has its own switch for the tablet A/B. Goal: 720p at a steady 30 without
+  reaching 100 C.
 - [ ] Windows and Linux, after macOS is playable.
 
 ### Out of scope for now
