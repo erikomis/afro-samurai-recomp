@@ -63,6 +63,11 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 
 ## Done
 
+  Measured again on v20 (2026-12-23, village fight, 45 s, `PS3_FTRACE`):
+  p50 33.7 ms (the 30 fps pace), p95 40 ms; one 51 ms frame every ~4 s (a
+  missed flip, 29.75 fps). The 0.5-0.8 s stalls in that run were the Mac
+  out of memory (swap full from other sessions: every thread stopped at
+  once), not the game.
 - [x] The disc inventoried ([`docs/game-manifest.md`](docs/game-manifest.md)):
   `BLUS30264` v01.00, no game update, the engine (Namco Bandai's NTG, not
   UE3), the middleware (Bink, FMOD Ex, NavPower, EDGE), 156 imports from 12

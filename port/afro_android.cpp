@@ -55,6 +55,7 @@
 #include <unistd.h>
 
 #include <jni.h>
+#include <malloc.h>
 
 #include <atomic>
 #include <mutex>
@@ -404,6 +405,16 @@ void afro_android_setup(int* argc, char*** argv)
     set_default("VK_DC_EVICT", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
+    /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
+     * freed run of pages goes back to the kernel at once (madvise); with 1
+     * scudo keeps it about a second for the next allocation of that size.
+     * The first call-graph profile (perfg1) had madvise at 2% of the RSX
+     * thread and scudo's allocate/free/lock at ~6% more. Unset: Android's
+     * default for the process. A host allocator setting; no guest change. */
+    if (const char* md = getenv("AFRO_MALLOC_DECAY"); md && *md) {
+        const int rc = mallopt(M_DECAY_TIME, atoi(md));
+        fprintf(stderr, "[android] mallopt(M_DECAY_TIME, %d): %s\n", atoi(md), rc == 1 ? "ok" : "refused");
+    }
 
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
