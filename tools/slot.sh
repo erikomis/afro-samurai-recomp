@@ -22,7 +22,7 @@ afro_take_slot() {
             print -u2 "slot: held by: $(cat "$AFRO_SLOT/owner" 2>/dev/null)"; return 1
         fi
         [ -n "$said" ] || { print -u2 "slot: waiting, held by: $(cat "$AFRO_SLOT/owner" 2>/dev/null)"; said=1; }
-        sleep 30
+        sleep 5   # a 30 s poll kept losing the slot to ports that retake it between runs
     done
     print -r -- "AfroSamurai $1 $(date) pid $$" > "$AFRO_SLOT/owner"
     AFRO_SLOT_MINE=1
