@@ -22,7 +22,9 @@ The save's first bytes are the level it resumes in
 empty_seven_b, eastpass, ninja_ninja, afrodroid, afrodroid_b, justicearena), or
 for the two levels split in parts, folder/part (okiku/level_okiku1,
 okiku/level_okiku2, school/level_school1 .. school/level_school3), with
---checkpoint (default 0). Experimental: no level but corrupt_lord (checkpoint
+--checkpoint (default 0) and --checkpoint-name (the name at 0x1C9, default
+empty, as in the owner's working save). The check value at 0xB1C is written
+again (save_crc), or the game calls the save damaged. Experimental: no level but corrupt_lord (checkpoint
 20, the owner's save) and afrodroid_b (880, the Apollo save) has a known
 checkpoint id, the path the game writes for a part is a guess
 (ps3/levels/okiku/level_okiku1/level_okiku1.ntg), and the rest of the save
@@ -43,6 +45,7 @@ import os
 import shutil
 import struct
 import sys
+import zlib
 
 from Crypto.Cipher import AES
 
@@ -52,6 +55,8 @@ RENAME = {"icon0.png": "ICON0.PNG", "pic1.png": "PIC1.PNG"}
 SAVE = "AFRO_0.SAV"
 LEVEL_BYTES = 0x40      # the level path's field (NUL padded)
 CHECKPOINT_AT = 0x94
+CP_NAME_AT, CP_NAME_BYTES = 0x1C9, 0x30   # the checkpoint's name (CP_start, checkpoint_M4_start, or empty)
+CRC_AT = 0xB1C                            # CRC-32 of [0, CRC_AT), big-endian
 DEFAULT_KEYS = os.path.expanduser("~/Library/Application Support/afro-samurai-recomp/keys/savedata_keys.txt")
 
 
@@ -98,7 +103,19 @@ def decrypt(data, key, size):
     return bytes(a ^ b for a, b in zip(plain, counters))[:size]
 
 
-def set_level(data, level, checkpoint):
+def save_crc(data):
+    """The game's check value: reflected CRC-32 of everything before it, but
+    started at 0 and without the final inversion (zlib's crc32 does both), so
+    ~crc32(d, 0xFFFFFFFF). Found by testing CRC variants against three saves
+    (the owner's, the Apollo one, and one the game wrote in a New Game run)."""
+    return (~zlib.crc32(data[:CRC_AT], 0xFFFFFFFF)) & 0xFFFFFFFF
+
+
+def with_crc(data):
+    return data[:CRC_AT] + struct.pack(">I", save_crc(data)) + data[CRC_AT + 4:]
+
+
+def set_level(data, level, checkpoint, cp_name=""):
     leaf = level.rstrip("/").split("/")[-1]
     path = f"ps3/levels/{level.rstrip('/')}/{leaf}.ntg".encode("ascii")
     if len(path) >= LEVEL_BYTES:
@@ -106,12 +123,20 @@ def set_level(data, level, checkpoint):
     data = bytearray(data)
     data[0:LEVEL_BYTES] = path.ljust(LEVEL_BYTES, b"\0")
     data[CHECKPOINT_AT:CHECKPOINT_AT + 4] = struct.pack(">I", checkpoint)
-    return bytes(data)
+    name = cp_name.encode("ascii")
+    if len(name) >= CP_NAME_BYTES:
+        sys.exit(f"checkpoint name too long: {cp_name}")
+    data[CP_NAME_AT:CP_NAME_AT + CP_NAME_BYTES] = name.ljust(CP_NAME_BYTES, b"\0")
+    return with_crc(bytes(data))
 
 
 def describe(data):
-    return "%s, checkpoint %d" % (data[:LEVEL_BYTES].split(b"\0")[0].decode("ascii", "replace"),
-                                  struct.unpack(">I", data[CHECKPOINT_AT:CHECKPOINT_AT + 4])[0])
+    ok = struct.unpack(">I", data[CRC_AT:CRC_AT + 4])[0] == save_crc(data)
+    return "%s, checkpoint %d %r, crc %s" % (
+        data[:LEVEL_BYTES].split(b"\0")[0].decode("ascii", "replace"),
+        struct.unpack(">I", data[CHECKPOINT_AT:CHECKPOINT_AT + 4])[0],
+        data[CP_NAME_AT:CP_NAME_AT + CP_NAME_BYTES].split(b"\0")[0].decode("ascii", "replace"),
+        "ok" if ok else "BAD")
 
 
 def main():
@@ -121,6 +146,7 @@ def main():
     ap.add_argument("--keys", default=DEFAULT_KEYS)
     ap.add_argument("--level")
     ap.add_argument("--checkpoint", type=int, default=0)
+    ap.add_argument("--checkpoint-name", default="")
     a = ap.parse_args()
     keys = read_keys(a.keys)
     for need in ("PARAM.SFO", "PARAM.PFD", SAVE):
@@ -146,7 +172,7 @@ def main():
                 shutil.rmtree(tmp)
                 sys.exit(f"{name} does not decrypt to a level path: wrong keys, or not an Afro Samurai save")
             if a.level:
-                data = set_level(data, a.level, a.checkpoint)
+                data = set_level(data, a.level, a.checkpoint, a.checkpoint_name)
             print(f"{name}: {describe(data)}")
         with open(os.path.join(tmp, RENAME.get(name.lower(), name)), "wb") as f:
             f.write(data)
