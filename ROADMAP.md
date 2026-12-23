@@ -404,7 +404,14 @@ a port bug and a bug of the original game are different things.
   menu in about 18 s instead of 85 or more); the in-level cutscenes have not
   been tried. Found (2026-12-23): the in-level cutscenes are real time in
   the engine (subtitle files `e00a`…`e15a`), not movies, so skipping one
-  means running its script to the end, not cutting a video. The game
+  means running its script to the end, not cutting a video. Tried on New
+  Game from an empty save (2026-12-23, a frame a second): the flashback
+  runs 45-90 s, Ninja Ninja 95-107 s, control at 108 s. START advances the
+  dialogue line (`EntDialog`: the subtitle jumps to the last one) but the
+  camera sequence (`EntSequencer`) keeps its pace: control at 107 s with
+  START, 108 without; START in the flashback does nothing. Dying in the
+  tutorial plays the Ninja Ninja scene again. So a skip has to send the
+  sequencer to its end. The game
   already has a move list: a skills menu (class `SkillMenu`) with a video
   for each move (`skill_001`…), so the open part is the combo feedback.
 

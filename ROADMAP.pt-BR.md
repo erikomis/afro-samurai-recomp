@@ -424,7 +424,14 @@ bug do port e bug do jogo original são coisas diferentes.
   cutscenes dentro das fases não foram testadas. Achado (23/12/2026): as
   cutscenes dentro das fases são em tempo real no motor (arquivos de
   legenda `e00a`…`e15a`), não vídeos, então pular uma é levar o script dela
-  até o fim, não cortar um vídeo. O jogo já tem uma lista de golpes: um
+  até o fim, não cortar um vídeo. Testado no New Game a partir de um save
+  vazio (23/12/2026, um quadro por segundo): o flashback vai de 45 a 90 s,
+  o Ninja Ninja de 95 a 107 s, o controle volta em 108 s. O START avança a
+  fala (`EntDialog`: a legenda pula para a última), mas a sequência de
+  câmera (`EntSequencer`) segue no mesmo ritmo: controle em 107 s com
+  START, 108 sem; no flashback o START não faz nada. Morrer no tutorial
+  repete a cena do Ninja Ninja. Então pular precisa levar o sequenciador
+  até o fim. O jogo já tem uma lista de golpes: um
   menu de habilidades (classe `SkillMenu`) com um vídeo para cada golpe
   (`skill_001`…), então o que falta é o feedback de combos.
 
