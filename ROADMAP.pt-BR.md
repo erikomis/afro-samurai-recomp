@@ -355,7 +355,19 @@ bug do port e bug do jogo original são coisas diferentes.
 ### Câmera e controles
 
 - [ ] Uma câmera melhor: distância, colisão, sem perder o Afro atrás da
-  geometria.
+  geometria. Distância feita (23/12/2026): `AFRO_CAMERA_DISTANCE=50-250`
+  (percentual, Jogo > Assistência no launcher). A câmera de perseguição
+  (`afro::ChaseCamera`, vtable `0x8A2F50`, atualização `func_001999B8` =
+  slot 7 da vtable, alcançada só pela vtable) quer um raio em +0x100 = uma
+  mola que assenta na base em +0x1B8 (3,55) + |pitch (+0x108) × +0x1CC
+  (3,5)|; a distância que ela alcança fica em +0xC0. A opção envolve a
+  atualização com `ppu_register_function` e escala a base e o fator do
+  pitch a partir dos valores do próprio jogo a cada quadro
+  (`port/gameplay.cpp`). A 150% na vila: raio desejado 5,85, real
+  5,85-6,25 (5,4 no padrão), um enquadramento visivelmente mais aberto.
+  Colisão e geometria fina continuam abertas: os ajustes do próprio jogo
+  (minLength, maxLength, sphereRadius, capsuleRadius, playerBackOff) têm
+  nome numa tabela em `0x8C7378`.
 - [x] Inversão X/Y independente e sensibilidade (câmera no mouse e
   giroscópio) e remapeamento para DualSense, DualShock 4 e Xbox. Deadzone
   ajustável só no mouse; a dos analógicos é a do jogo.
@@ -388,14 +400,29 @@ bug do port e bug do jogo original são coisas diferentes.
   (`func_005E5358`, limitada a uma máxima que cresce com o nível). Os
   golpes que o Afro leva vêm do processamento de golpes por quadro
   `func_002433D8`, que a chama com `-(f29 · multiplicador)` em
-  `0x24543C`. São todas chamadas diretas, então uma opção de dano precisa
-  de um re-lift com um patch de instrução ali (`--insn-patches`).
-  Envolver o take-damage virtual `0x623288` não faz nada: ninguém o
-  chama. Nenhum chefe foi alcançado neste port ainda.
+  `0x24543C`. Envolver o take-damage virtual `0x623288` não faz nada:
+  ninguém o chama. Nenhum chefe foi alcançado neste port ainda. Opções de
+  dano (23/12/2026, Jogo > Assistência no launcher): **dano causado**
+  (`AFRO_DAMAGE_DEALT=50-400`) envolve o tratador de golpes dos outros
+  personagens, `func_002249C0(this, alvo, dano)`, alcançado só pela vtable
+  +0xE4, e escala o dano a menos que o alvo seja o jogador; carrega e
+  aparece no log jogando, mas a escala em si ainda não foi medida. **Dano
+  recebido** (`AFRO_DAMAGE_TAKEN=0-200`) escala os deltas negativos do
+  AddHealth, então a cura não muda. O AddHealth tem 11 chamadas diretas,
+  então precisa de uma chamada posta no lift: `tools/apply_ppu_hooks.py` (o
+  hook pós-lift do port do inFAMOUS) põe uma em `0x005E5378` e o
+  `tools/rebuild.sh` o roda depois do lifter. Testado numa cópia do chunk,
+  ainda não compilado (o chunk 017 recompila; esperando disco). Sem o hook
+  o launcher marca o controle com "recompilar" e o port avisa no log.
 - [ ] Uma lista de golpes e feedback de combos; cutscenes puláveis onde o
   estado depois delas for seguro de montar. Os vídeos do boot já
   são pulados com START (o menu em uns 18 s em vez de 85 ou mais); as
-  cutscenes dentro das fases não foram testadas.
+  cutscenes dentro das fases não foram testadas. Achado (23/12/2026): as
+  cutscenes dentro das fases são em tempo real no motor (arquivos de
+  legenda `e00a`…`e15a`), não vídeos, então pular uma é levar o script dela
+  até o fim, não cortar um vídeo. O jogo já tem uma lista de golpes: um
+  menu de habilidades (classe `SkillMenu`) com um vídeo para cada golpe
+  (`skill_001`…), então o que falta é o feedback de combos.
 
 ### App para instalar e jogar (launcher)
 

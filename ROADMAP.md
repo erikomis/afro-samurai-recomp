@@ -338,6 +338,18 @@ a port bug and a bug of the original game are different things.
 ### Camera and controls
 
 - [ ] A better camera: distance, collision, no losing Afro behind geometry.
+  Distance done (2026-12-23): `AFRO_CAMERA_DISTANCE=50-250` (percent,
+  Game > Assist in the launcher). The chase camera (`afro::ChaseCamera`,
+  vtable `0x8A2F50`, update `func_001999B8` = vtable slot 7, reached only
+  through the vtable) wants a radius at +0x100 = a spring settling on the
+  base at +0x1B8 (3.55) + |pitch (+0x108) × +0x1CC (3.5)|; the distance it
+  reaches is at +0xC0. The option wraps the update through
+  `ppu_register_function` and scales the base and the pitch factor from the
+  game's own values each frame (`port/gameplay.cpp`). At 150% in the
+  village: wanted radius 5.85, actual 5.85-6.25 (5.4 by default), a
+  visibly wider frame. Collision and thin geometry are still open: the
+  game's own tunables (minLength, maxLength, sphereRadius, capsuleRadius,
+  playerBackOff) are named in a table at `0x8C7378`.
 - [x] Independent X/Y inversion and sensitivity (mouse camera and gyro)
   and remapping for DualSense, DualShock 4 and Xbox. An adjustable dead
   zone only for the mouse; the sticks' is the game's own.
@@ -369,14 +381,29 @@ a port bug and a bug of the original game are different things.
   change goes through `AddHealth(component, delta)` (`func_005E5358`,
   clamped to a max that grows with level). The hits Afro takes come from
   the per-frame hit processing `func_002433D8`, which calls it with
-  `-(f29 · multiplier)` at `0x24543C`. All of these are direct calls, so a
-  damage option needs a re-lift with an instruction patch there
-  (`--insn-patches`). Wrapping the virtual take-damage `0x623288` does
-  nothing: nothing calls it. No boss has been reached in this port yet.
+  `-(f29 · multiplier)` at `0x24543C`. Wrapping the virtual take-damage
+  `0x623288` does nothing: nothing calls it. No boss has been reached in
+  this port yet. Damage options (2026-12-23, Game > Assist in the
+  launcher): **damage dealt** (`AFRO_DAMAGE_DEALT=50-400`) wraps the hit
+  handler of the other characters, `func_002249C0(this, target, damage)`,
+  reached through vtable +0xE4 only, and scales the damage unless the
+  target is the player; it loads and logs in play, but the scaling itself
+  is not measured yet. **Damage taken** (`AFRO_DAMAGE_TAKEN=0-200`) scales
+  the negative deltas of AddHealth, so healing is untouched. AddHealth
+  has 11 direct callers, so it needs a call put into the lift:
+  `tools/apply_ppu_hooks.py` (the post-lift hook from the inFAMOUS port)
+  adds one at `0x005E5378` and `tools/rebuild.sh` runs it after the
+  lifter. It is tested on a copy of the chunk, not built yet (chunk 017
+  recompiles; waiting for disk). Without the hook the launcher labels the
+  slider "rebuild" and the port says so in the log.
 - [ ] A move list and combo feedback; skippable cutscenes where the state
   after them is safe to set up. The boot movies already skip with START (the
   menu in about 18 s instead of 85 or more); the in-level cutscenes have not
-  been tried.
+  been tried. Found (2026-12-23): the in-level cutscenes are real time in
+  the engine (subtitle files `e00a`…`e15a`), not movies, so skipping one
+  means running its script to the end, not cutting a video. The game
+  already has a move list: a skills menu (class `SkillMenu`) with a video
+  for each move (`skill_001`…), so the open part is the combo feedback.
 
 ### App to install and play (launcher)
 
