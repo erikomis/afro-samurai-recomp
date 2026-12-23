@@ -63,6 +63,9 @@ export interface Settings {
   padGyroInvertY: boolean;
   audioVolume: number;
   gameSpeed: number;
+  cameraDistance: number;
+  damageDealt: number;
+  damageTaken: number;
   buttonIcons: string;
   mods: string[];
   modsDump: boolean;
@@ -548,6 +551,9 @@ function bindSettings() {
   bindRange("pad-gyro", "padGyro", (v) => (v > 0 ? `${v}%` : t("settings.off")));
   bindRange("audio-volume", "audioVolume", (v) => `${v}%`);
   bindRange("game-speed", "gameSpeed", (v) => `${v}%`);
+  bindRange("camera-distance", "cameraDistance", (v) => `${v}%`);
+  bindRange("damage-dealt", "damageDealt", (v) => `${v}%`);
+  bindRange("damage-taken", "damageTaken", (v) => `${v}%`);
   const lutSync = () => {
     $("lut-file").textContent = settings.lutPath ? tilde(settings.lutPath) : t("settings.lutNone");
   };
@@ -678,6 +684,9 @@ const DEFAULTS: Partial<Settings> = {
   padGyroInvertY: false,
   audioVolume: 100,
   gameSpeed: 100,
+  cameraDistance: 100,
+  damageDealt: 100,
+  damageTaken: 100,
   buttonIcons: "",
   mods: [],
   modsDump: false,

@@ -164,6 +164,15 @@ pub struct Settings {
     /// AFRO_GAME_SPEED in percent (50-100): the whole game slower, an assist
     /// for the fights. Passed only when it is not 100.
     pub game_speed: u32,
+    /// AFRO_CAMERA_DISTANCE in percent (50-250): how far the chase camera
+    /// sits behind Afro. Passed only when it is not 100.
+    pub camera_distance: u32,
+    /// AFRO_DAMAGE_DEALT in percent (50-400): Afro's hits on the others.
+    /// Passed only when it is not 100.
+    pub damage_dealt: u32,
+    /// AFRO_DAMAGE_TAKEN in percent (0-200): the others' hits on Afro; needs
+    /// a build with the AddHealth hook. Passed only when it is not 100.
+    pub damage_taken: u32,
     /// AFRO_BUTTON_ICONS: "" (auto, by the controller connected), playstation,
     /// xbox or keyboard.
     pub button_icons: String,
@@ -264,6 +273,9 @@ impl Default for Settings {
             pad_gyro_invert_y: false,
             audio_volume: 100,
             game_speed: 100,
+            camera_distance: 100,
+            damage_dealt: 100,
+            damage_taken: 100,
             button_icons: String::new(),
             mods: Vec::new(),
             mods_dump: false,
@@ -1277,6 +1289,15 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     if s.game_speed != 100 {
         set("AFRO_GAME_SPEED", s.game_speed.clamp(50, 100).to_string());
     }
+    if s.camera_distance != 100 {
+        set("AFRO_CAMERA_DISTANCE", s.camera_distance.clamp(50, 250).to_string());
+    }
+    if s.damage_dealt != 100 {
+        set("AFRO_DAMAGE_DEALT", s.damage_dealt.clamp(50, 400).to_string());
+    }
+    if s.damage_taken != 100 {
+        set("AFRO_DAMAGE_TAKEN", s.damage_taken.min(200).to_string());
+    }
     if !s.vsync {
         set("PS3_VSYNC", "0".into());
     }
@@ -1705,6 +1726,9 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_OVERLAY_INI",      // the in-game menu and HUD
     "PS3_FRAMEGEN_VPCONST", // frame generation
     "AFRO_GAME_SPEED",      // the game speed assist
+    "AFRO_CAMERA_DISTANCE", // the chase camera's distance
+    "AFRO_DAMAGE_DEALT",    // Afro's hits on the others
+    "AFRO_DAMAGE_TAKEN_HOOK", // the others' hits on Afro (a lift with the hook)
     "AFRO_BUTTON_ICONS",    // button prompts that follow the controller
     "PS3_MODS_DIR",         // texture packs and the texture dump
     "PS3RECOMP_MSL_CACHE",  // the shader translation cache
@@ -3370,6 +3394,25 @@ mod tests {
         st.game_speed = 5;
         assert_eq!(env(&st)["AFRO_GAME_SPEED"], "50");
         st.game_speed = 100;
+        st.camera_distance = 150;
+        st.damage_dealt = 1000;
+        st.damage_taken = 0;
+        let e = env(&st);
+        assert_eq!(
+            (e["AFRO_CAMERA_DISTANCE"].as_str(), e["AFRO_DAMAGE_DEALT"].as_str(), e["AFRO_DAMAGE_TAKEN"].as_str()),
+            ("150", "400", "0")
+        );
+        st.camera_distance = 10;
+        st.damage_dealt = 5;
+        st.damage_taken = 900;
+        let e = env(&st);
+        assert_eq!(
+            (e["AFRO_CAMERA_DISTANCE"].as_str(), e["AFRO_DAMAGE_DEALT"].as_str(), e["AFRO_DAMAGE_TAKEN"].as_str()),
+            ("50", "50", "200")
+        );
+        st.camera_distance = 100;
+        st.damage_dealt = 100;
+        st.damage_taken = 100;
         st.button_icons = "xbox".into();
         assert_eq!(env(&st)["AFRO_BUTTON_ICONS"], "xbox");
         st.button_icons = "nintendo".into();
@@ -3533,7 +3576,7 @@ mod tests {
             "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_AA", "PS3_SHARPEN", "PS3_ANISO", "PS3_DISPLAY_GAMMA", "PS3_VIBRANCE", "PS3_CONTRAST",
             "PS3_VIGNETTE", "PS3_GRAIN", "PS3_LUT", "PS3_LUT_STRENGTH", "PS3_INPUT_MAP", "PS3_INPUT_MODE", "PAD_NO_KEYBOARD",
             "PS3_MOUSE_SENS", "PS3_MOUSE_INVERT_X", "PS3_MOUSE_INVERT_Y", "PS3_MOUSE_DEADZONE", "PS3_MOUSE_CAPTURE", "PS3_RUMBLE",
-            "PS3_RUMBLE_STRENGTH", "AFRO_BUTTON_ICONS", "AFRO_GAME_SPEED", "PS3_FRAMEGEN", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
+            "PS3_RUMBLE_STRENGTH", "AFRO_BUTTON_ICONS", "AFRO_GAME_SPEED", "AFRO_CAMERA_DISTANCE", "AFRO_DAMAGE_DEALT", "AFRO_DAMAGE_TAKEN", "PS3_FRAMEGEN", "PS3_OVERLAY", "PS3_OVERLAY_HUD", "PS3_PAD_ADAPTIVE", "PS3_PAD_LIGHT_HIT", "PS3_PAD_GYRO", "PS3_PAD_GYRO_MODE",
             "PS3_PAD_GYRO_INVERT_Y", "PS3_MUTE", "PS3_AUDIO_MUTE", "PS3_AUDIO_VOLUME", "PS3_AUDIO_DEVICE", "PS3_AUDIO_DOWNMIX",
             "PS3RECOMP_METAL_FPS", "PS3RECOMP_MSL_CACHE", "SPURS_JC_JOBLIST_PAR", "PS3_QOS", "PS3_FRAMECLOCK_US", "PS3_LANG",
             "PS3_APP_ICON",

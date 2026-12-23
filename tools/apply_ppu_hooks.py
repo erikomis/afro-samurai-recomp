@@ -35,8 +35,10 @@ HOOKS = [
         'func': 'func_005E5358',
         'prev': 'vm_write64(ctx->gpr[1] + 0xA0, ctx->gpr[0]);',
         'at': '{ uint32_t tmp = vm_read32(ctx->gpr[3] + 0x0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }',
-        # Tells the port the hook is in this build (gameplay.cpp has a weak 0).
+        # Tells the port the hook is in this build (gameplay.cpp has a weak
+        # empty string), and the launcher too: it looks for the marker text.
         'present': 'afro_hook_add_health_present',
+        'marker': 'AFRO_DAMAGE_TAKEN_HOOK',
     },
     {
         # The same body lifted again from the padding nop before it (an entry
@@ -47,6 +49,7 @@ HOOKS = [
         'prev': 'vm_write64(ctx->gpr[1] + 0xA0, ctx->gpr[0]);',
         'at': '{ uint32_t tmp = vm_read32(ctx->gpr[3] + 0x0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }',
         'present': 'afro_hook_add_health_present',
+        'marker': 'AFRO_DAMAGE_TAKEN_HOOK',
     },
 ]
 
@@ -60,7 +63,7 @@ def call_line(h):
 def decl_block(h):
     s = f'extern "C" void {h["name"]}(ppu_context* ctx); /* tools/apply_ppu_hooks.py */\n'
     if h.get('present'):
-        s += f'extern "C" {{ int {h["present"]} = 1; }} /* tools/apply_ppu_hooks.py */\n'
+        s += f'extern "C" const char {h["present"]}[] = "{h["marker"]}"; /* tools/apply_ppu_hooks.py */\n'
     return s
 
 

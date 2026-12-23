@@ -125,8 +125,9 @@ extern "C" void afro_hook_add_health(ppu_context* ctx)
     if (s_taken_on && ctx->fpr[1] < 0.0)
         ctx->fpr[1] = (double)(float)(ctx->fpr[1] * s_taken);
 }
-/* 1 in a lift with the hook (the hooked chunk defines it), 0 otherwise. */
-extern "C" __attribute__((weak)) int afro_hook_add_health_present = 0;
+/* "AFRO_DAMAGE_TAKEN_HOOK" in a lift with the hook (the hooked chunk defines
+ * it, and the launcher looks for that text in the build), "" otherwise. */
+extern "C" __attribute__((weak)) const char afro_hook_add_health_present[] = "";
 
 void afro_gameplay_register(void)
 {
@@ -142,7 +143,7 @@ void afro_gameplay_register(void)
     }
     if (pct_env("AFRO_DAMAGE_TAKEN", &s_taken) && s_taken != 1.0) {
         s_taken_on = true;
-        if (afro_hook_add_health_present)
+        if (afro_hook_add_health_present[0])
             printf("[gameplay] damage taken %.0f%%\n", s_taken * 100.0);
         else
             printf("[gameplay] AFRO_DAMAGE_TAKEN: this build's lift has no AddHealth hook "
