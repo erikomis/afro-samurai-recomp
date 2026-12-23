@@ -60,6 +60,15 @@ static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
 #include <pthread/qos.h>
 #include <CoreFoundation/CoreFoundation.h>   /* the main thread's run loop */
 #endif
+#if defined(__ANDROID__)
+/* ps3_host_worker_qos(): 1 us timer slack and a place in afro_android.cpp's
+ * ADPF session for the guest main thread. In extern "C": the header declares
+ * the weak ps3_android_adpf_register_thread, which afro_android.cpp defines
+ * with C linkage. */
+extern "C" {
+#include "host_worker_qos.h"
+}
+#endif
 
 #ifdef _WIN32
 /* timeBeginPeriod: <windows.h> arrives with WIN32_LEAN_AND_MEAN set, which
@@ -127,10 +136,12 @@ unsigned cellGcm_flip_request_count(void);
 /* ---------------------------------------------------------------------------
  * RSX present backend
  * -----------------------------------------------------------------------*/
-/* D3D12 on Windows, Metal on Apple, and the null backend's headless software
- * path anywhere else -- the same selection runtime/host/host_posix.c and the
- * toolkit's boot harness make. All three expose the same three entry points,
- * so the frame clock below is backend-agnostic. */
+/* D3D12 on Windows, Metal on Apple, Vulkan on Android (the v20 toolkit built
+ * with PS3RECOMP_RSX_VULKAN, android/CMakeLists.txt), and the null backend's
+ * headless software path anywhere else -- the same selection
+ * runtime/host/host_posix.c and the toolkit's boot harness make. All of them
+ * expose the same three entry points, so the frame clock below is
+ * backend-agnostic. */
 #if defined(_WIN32)
 extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_d3d12_backend_present(void);
@@ -147,6 +158,17 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
 #  define rsx_backend_present rsx_metal_backend_present
 #  define rsx_backend_pump    rsx_metal_backend_pump_messages
 #  define RSX_BACKEND_NAME    "Metal"
+#elif defined(__ANDROID__) && defined(PS3RECOMP_RSX_VULKAN)
+/* Android: the Vulkan backend, with its SDL window (afro_android.cpp sets
+ * PS3RECOMP_VK_WINDOW and the guest-program path, as the Heavenly Sword,
+ * PES 2013 and Resistance ports do on the same tablet). */
+extern "C" int  rsx_vulkan_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_vulkan_backend_present(void);
+extern "C" int  rsx_vulkan_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_vulkan_backend_init
+#  define rsx_backend_present rsx_vulkan_backend_present
+#  define rsx_backend_pump    rsx_vulkan_backend_pump_messages
+#  define RSX_BACKEND_NAME    "Vulkan"
 #else
 extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_null_backend_present(void);
@@ -227,11 +249,34 @@ static void pace_note(unsigned long long t0, unsigned long long t1)
     n = 0; worst_present = 0; window_start = t1;
 }
 
+#ifdef __ANDROID__
+extern "C" void afro_android_frame(int64_t target_ns, int64_t actual_ns);   /* afro_android.cpp */
+extern "C" void afro_android_main_thread(void);                              /* afro_android.cpp */
+extern "C" void afro_android_rsx_thread(void);                               /* afro_android.cpp */
+#endif
+
 static void present_guest_frame(void)
 {
     const unsigned long long t0 = mono_us();
     rsx_backend_present();
-    pace_note(t0, mono_us());
+    const unsigned long long t1 = mono_us();
+    pace_note(t0, t1);
+#ifdef __ANDROID__
+    /* ADPF wants each frame's duration against the budget: present to present.
+     * [HS] A 30 fps budget with headroom, 28 ms (the Resistance port's, kept
+     * by Heavenly Sword); a gap over 250 ms is a load or a pause, not a frame.
+     * AFRO_ADPF_TARGET_MS changes it. */
+    {
+        static unsigned long long prev;
+        static int64_t target_ns = -1;
+        if (target_ns < 0) {
+            const char* e = getenv("AFRO_ADPF_TARGET_MS");
+            target_ns = (int64_t)((e && *e ? atof(e) : 28.0) * 1e6);
+        }
+        if (prev && t1 - prev < 250000ull) afro_android_frame(target_ns, (int64_t)(t1 - prev) * 1000);
+        prev = t1;
+    }
+#endif
     /* This thread increments and guest threads read, so interlocked rather
      * than a volatile ++, which on arm64 is neither atomic nor a fence. */
     InterlockedIncrement(&g_frames_presented);
@@ -270,6 +315,9 @@ static void frame_clock_wait(int us)
 
 static DWORD WINAPI frame_clock(LPVOID)
 {
+#ifdef __ANDROID__
+    afro_android_rsx_thread();   /* names the RSX FIFO's thread for profiles */
+#endif
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = "ps3recomp";
 
@@ -470,7 +518,9 @@ static bool alloc_guest_vm(void)
  * no guest store. A host write (HLE memcpy, SPU DMA, file read) then faults
  * here with a host backtrace and the guest caller. */
 #if !defined(_WIN32)
-#include <execinfo.h>
+#if !defined(__ANDROID__)
+#include <execinfo.h>   /* backtrace: bionic has it only from API 33; the APK targets 31 */
+#endif
 #include <signal.h>
 extern "C" void ppu_guest_caller(char* out, size_t n);
 static uintptr_t s_ro_lo, s_ro_hi;
@@ -482,8 +532,10 @@ static void text_ro_fault(int sig, siginfo_t* si, void* uc)
         char who[128]; ppu_guest_caller(who, sizeof who);
         fprintf(stderr, "\n[text-ro] WRITE to guest 0x%08X (text) guest caller: %s\n",
                 (unsigned)(a - (uintptr_t)vm_base), who);
+#if !defined(__ANDROID__)
         void* bt[48]; int n = backtrace(bt, 48);
         backtrace_symbols_fd(bt, n, 2);
+#endif
         fflush(stderr);
         if (getenv("AFRO_TEXT_RO_CONT")) {   /* report each writer once, keep going */
             mprotect((void*)s_ro_lo, s_ro_hi - s_ro_lo, PROT_READ | PROT_WRITE);
@@ -627,8 +679,20 @@ static void afro_defaults(void)
     setenv("SPURS_JC_JOBLIST_PAR", "4", 0);
 }
 
+#ifdef __ANDROID__
+/* SDLActivity enters libmain.so through SDL_main (C linkage). afro_android.cpp
+ * makes the folders, the log and the environment tools/run.sh makes on the
+ * Mac, and hands back the argv run.sh would pass. */
+extern "C" int SDL_main(int argc, char** argv);
+void afro_android_setup(int* argc, char*** argv);
+#define main SDL_main
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef __ANDROID__
+    afro_android_setup(&argc, &argv);
+#endif
     afro_defaults();
 #ifdef __APPLE__
     /* A game, not background work: new threads inherit this. By default macOS lets a
@@ -739,6 +803,36 @@ int main(int argc, char** argv)
         pthread_attr_destroy(&attr);
         while (!__atomic_load_n(&ba.done, __ATOMIC_ACQUIRE))
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        pthread_join(th, nullptr);
+        rc = ba.rc;
+    }
+#elif defined(__ANDROID__)
+    /* SDL_main runs on a Java thread with a small stack; lifted code recurses
+     * on the host stack as deep as the guest does. Its own thread, with the
+     * 256 MB every other guest thread gets (mapped, committed as used). From
+     * the Heavenly Sword port's main.cpp. */
+    {
+        struct boot_args { uint32_t entry; uint32_t stack_top; int rc; };
+        static boot_args ba;
+        ba.entry = entry; ba.stack_top = STACK_TOP; ba.rc = 0;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 256u * 1024u * 1024u);
+        pthread_t th;
+        auto body = [](void* a) -> void* {
+            boot_args* b = (boot_args*)a;
+            /* The guest's main thread: the frame's critical path (named for
+             * profiles, and in the ADPF session: afro_android.cpp). */
+            afro_android_main_thread();
+            ps3_host_worker_qos();
+            b->rc = ppu_run(b->entry, b->stack_top);
+            return nullptr;
+        };
+        if (pthread_create(&th, &attr, body, &ba) != 0) {
+            fprintf(stderr, "[boot] could not start the guest thread\n");
+            return 1;
+        }
+        pthread_attr_destroy(&attr);
         pthread_join(th, nullptr);
         rc = ba.rc;
     }

@@ -79,8 +79,14 @@ add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk"
 # CMAKE_BUILD_TYPE is empty, so nothing here is optimized unless it says so. The
 # runtime holds the draw engine, the SPU channels and the MFC; its own target only,
 # because a flag on the game target would recompile every lifted chunk.
+# Android [HS]: -O3 and no semantic interposition (libmain.so's own calls
+# bind inside it), as the Heavenly Sword port measured on the same tablet.
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(ps3recomp_runtime PRIVATE -O2)
+    if(ANDROID)
+        target_compile_options(ps3recomp_runtime PRIVATE -O3 -fno-semantic-interposition -fomit-frame-pointer)
+    else()
+        target_compile_options(ps3recomp_runtime PRIVATE -O2)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -178,7 +184,7 @@ elseif(PORT_ENABLE_SPU)
     endif()
 endif()
 
-add_executable(${PROJECT_NAME}
+set(AFRO_PORT_SOURCES
     main.cpp
     stubs.cpp
     memscan.cpp
@@ -188,6 +194,22 @@ add_executable(${PROJECT_NAME}
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
 )
+if(ANDROID)
+    # Android (android/CMakeLists.txt, tools/android/build.sh; from the Heavenly
+    # Sword port): the game is libmain.so, which SDLActivity loads after
+    # libSDL2.so and enters through SDL_main. afro_android.cpp makes the
+    # folders, the environment and the log that tools/run.sh makes on the Mac.
+    add_library(${PROJECT_NAME} SHARED ${AFRO_PORT_SOURCES} afro_android.cpp)
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME main)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
+    # Android 15 devices may use 16 KB pages: every LOAD segment is aligned to
+    # it. -Bsymbolic-functions binds the library's own calls inside it (no PLT
+    # hop through the dynamic linker for the glue every guest access uses).
+    target_link_options(${PROJECT_NAME} PRIVATE
+        "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
+else()
+    add_executable(${PROJECT_NAME} ${AFRO_PORT_SOURCES})
+endif()
 
 # The lifted SPU sources use bare #include "spu_context.h". Scope that include
 # directory (and their flags) to those TUs alone: adding it to the whole target
@@ -201,7 +223,18 @@ if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
-    if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(ANDROID)
+        # [HS] SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.)
+        # in the lifted SPU code; each is a load and test of a weak global after
+        # every LS access, through the GOT in a shared object.
+        # -DAFRO_SPU_LS_DIAG=ON keeps them.
+        option(AFRO_SPU_LS_DIAG "Android: keep the SPU local-store probes in the lifted code" OFF)
+        if(NOT AFRO_SPU_LS_DIAG)
+            set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
+        endif()
+        set_source_files_properties(${SPU_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")
+    elseif(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     endif()
 endif()
@@ -294,7 +327,12 @@ endif()
 # Without -O every guest load and store in the lifted code is a real call. -O1, not
 # higher: these are 170 MB of C++ each, and tools/build.sh still limits how many
 # compile at once and stops on low memory.
-if(NOT MSVC)
+# AFRO_PPU_OPT (Android only, default -O1 as on the Mac) tries another level
+# there; the Mac build keeps -O1 as written.
+if(ANDROID)
+    set(AFRO_PPU_OPT "-O1" CACHE STRING "Android: optimization level for the lifted PPU chunks")
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "${AFRO_PPU_OPT}")
+elseif(NOT MSVC)
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-O1")
 endif()
 
@@ -304,7 +342,72 @@ if(NOT MSVC)
     set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "-O2")
 endif()
 
+# Android, from the Heavenly Sword port (its flags, measured there): the NDK
+# puts -g on every compile; on the lifted chunks that multiplies the
+# compiler's memory and the object size for symbols nobody reads.
+# AFRO_ANDROID_CPU is the target CPU for the whole game: the NDK default is
+# plain armv8-a, whose atomics go through outline helpers (LSE checked at run
+# time) and which leaves out dot product and half floats. armv8.2-a is every
+# phone since about 2018 (Snapdragon 845); the tuning is the Snapdragon 8s
+# Gen 4's cores (Cortex-X4 and A720), the tablet HS was measured on.
+if(ANDROID)
+    set(AFRO_ANDROID_CPU "-march=armv8.2-a+fp16+dotprod;-mtune=cortex-a720" CACHE STRING
+        "Target CPU flags for the Android build")
+    target_compile_options(${PROJECT_NAME} PRIVATE ${AFRO_ANDROID_CPU})
+    target_compile_options(ps3recomp_runtime PRIVATE ${AFRO_ANDROID_CPU})
+    set_property(SOURCE ${RECOMP_SOURCES} ${PS3RECOMP_SCAFFOLD} APPEND PROPERTY
+        COMPILE_OPTIONS "-g0;-fno-semantic-interposition;-fomit-frame-pointer")
+    # The NDK also puts -fstack-protector-strong and _FORTIFY_SOURCE=2 on
+    # every compile: a canary load and check in each of the lifted code's
+    # small functions that keeps a local by address, and checked string
+    # calls. The macOS build has neither. AFRO_ANDROID_SSP=ON keeps the NDK's
+    # defaults.
+    option(AFRO_ANDROID_SSP "Android: keep the NDK's stack protector and fortify" OFF)
+    if(NOT AFRO_ANDROID_SSP)
+        target_compile_options(${PROJECT_NAME} PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+        target_compile_options(ps3recomp_runtime PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+    endif()
+
+    # Profile-guided optimization (tools/android/pgo.sh). The lifted code is
+    # thousands of small functions with no hot spot of its own, so the
+    # compiler's guesses about which branch is taken and what to inline are
+    # what profile data improves (about a fifth on Heavenly Sword).
+    # AFRO_PGO=generate builds an instrumented game that writes its counters
+    # to the app's files/pgo/; AFRO_PGO=use builds with the merged profile
+    # AFRO_PGO_PROFILE (a .profdata). Both cover the game and the runtime.
+    set(AFRO_PGO "" CACHE STRING "PGO: '', generate or use")
+    set(AFRO_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata for AFRO_PGO=use")
+    if(AFRO_PGO STREQUAL "generate")
+        foreach(t ${PROJECT_NAME} ps3recomp_runtime)
+            target_compile_options(${t} PRIVATE -fprofile-generate)
+        endforeach()
+        target_compile_definitions(${PROJECT_NAME} PRIVATE AFRO_PGO_GENERATE=1)
+        target_link_options(${PROJECT_NAME} PRIVATE -fprofile-generate)
+        message(STATUS "PGO:             instrumented (generate)")
+    elseif(AFRO_PGO STREQUAL "use")
+        if(NOT EXISTS "${AFRO_PGO_PROFILE}")
+            message(FATAL_ERROR "AFRO_PGO=use needs AFRO_PGO_PROFILE=<file.profdata> (${AFRO_PGO_PROFILE})")
+        endif()
+        # AFRO_PGO_SCOPE=game or runtime: the profile for one side only, to
+        # tell which side a profile-only failure comes from.
+        set(AFRO_PGO_SCOPE "all" CACHE STRING "PGO=use on: all, game or runtime")
+        set(_pgo_targets ${PROJECT_NAME} ps3recomp_runtime)
+        if(AFRO_PGO_SCOPE STREQUAL "game")
+            set(_pgo_targets ${PROJECT_NAME})
+        elseif(AFRO_PGO_SCOPE STREQUAL "runtime")
+            set(_pgo_targets ps3recomp_runtime)
+        endif()
+        foreach(t ${_pgo_targets})
+            target_compile_options(${t} PRIVATE "-fprofile-use=${AFRO_PGO_PROFILE}"
+                -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-profile-instr-missing)
+        endforeach()
+        message(STATUS "PGO:             using ${AFRO_PGO_PROFILE} (${AFRO_PGO_SCOPE})")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
-install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+if(NOT ANDROID)
+    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+endif()

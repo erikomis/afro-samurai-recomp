@@ -17,7 +17,9 @@
  *   AFRO_BUTTON_ICONS=auto         (default) by the controller connected when
  *                                  the first glyph is uploaded: a PlayStation
  *                                  pad keeps the originals, any other pad
- *                                  gets Xbox letters, no pad gets the keys.
+ *                                  gets Xbox letters, no pad gets the keys
+ *                                  (on Android: the originals, as the
+ *                                  on-screen pad shows PlayStation symbols).
  *                                  A headless run keeps the originals.
  *   AFRO_BUTTON_ICONS=playstation | xbox | keyboard
  *
@@ -140,7 +142,14 @@ int mode(void)
     else {
         const char* h = getenv("PS3RECOMP_METAL_HEADLESS");
         const int kind = cellPad_host_controller_kind ? cellPad_host_controller_kind() : 1;
-        s_mode = (h && h[0] == '1') ? MODE_PS : kind == 1 ? MODE_PS : kind == 2 ? MODE_XBOX : MODE_KEYS;
+#ifdef __ANDROID__
+        /* No pad on Android is the on-screen pad (AfroActivity's TouchControls),
+         * which draws the PlayStation symbols; there is no keyboard to name. */
+        const int none = MODE_PS;
+#else
+        const int none = MODE_KEYS;
+#endif
+        s_mode = (h && h[0] == '1') ? MODE_PS : kind == 1 ? MODE_PS : kind == 2 ? MODE_XBOX : none;
     }
     if (s_mode == MODE_KEYS) load_keys();
     if (s_mode != MODE_PS)
