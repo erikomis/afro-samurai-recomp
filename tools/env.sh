@@ -14,15 +14,26 @@
 #                  per-user folder outside the repository)
 #   PY             the Python in this repository's venv (.venv, made by
 #                  tools/setup.sh)
+#   AFRO_TOOLKIT   v20: the toolkit at ../ps3recomp-afro20 (upstream v0.20.0
+#                  plus Heavenly Sword's patch, which carries this port's
+#                  earlier patch, its Vulkan and Android work, plus this port's
+#                  later deltas); the analysis, lift and build trees then get a
+#                  -v20 suffix so the v0.19 trees stay usable side by side
 export AFRO_ROOT=${AFRO_ROOT:-${0:A:h:h}}
-export PS3RECOMP_DIR=${PS3RECOMP_DIR:-$AFRO_ROOT/../ps3recomp-afro}
 export AFRO_TITLE_ID=BLUS30264
+if [[ ${AFRO_TOOLKIT:-} == v20 ]]; then
+    export PS3RECOMP_DIR=${PS3RECOMP_DIR:-$AFRO_ROOT/../ps3recomp-afro20}
+    _afro_sfx=-v20
+else
+    export PS3RECOMP_DIR=${PS3RECOMP_DIR:-$AFRO_ROOT/../ps3recomp-afro}
+    _afro_sfx=
+fi
 export AFRO_GAME=${AFRO_GAME:-$AFRO_ROOT/game}
 export AFRO_EBOOT=${AFRO_EBOOT:-$AFRO_GAME/EBOOT.elf}
 export AFRO_EBOOT_BIN=${AFRO_EBOOT_BIN:-$AFRO_GAME/EBOOT.BIN}
-export AFRO_ANALYSIS=${AFRO_ANALYSIS:-$AFRO_ROOT/analysis/$AFRO_TITLE_ID}
-export AFRO_RECOMP=${AFRO_RECOMP:-$AFRO_ROOT/recompiled/$AFRO_TITLE_ID}
-export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID}
+export AFRO_ANALYSIS=${AFRO_ANALYSIS:-$AFRO_ROOT/analysis/$AFRO_TITLE_ID$_afro_sfx}
+export AFRO_RECOMP=${AFRO_RECOMP:-$AFRO_ROOT/recompiled/$AFRO_TITLE_ID$_afro_sfx}
+export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID$_afro_sfx}
 export AFRO_ISO_DIR=${AFRO_ISO_DIR:-$AFRO_ROOT/game_iso}
 export AFRO_MOUNT=${AFRO_MOUNT:-/Volumes/AFRO_SAMURAI}
 # Disc SELF (key_rev 0x0001, APP). tools/fetch_keys.py writes it here.
@@ -36,3 +47,4 @@ export AFRO_VFS_ROOT=${AFRO_VFS_ROOT:-$AFRO_ROOT/rpcs3/dev_hdd0/disc/$AFRO_TITLE
 export AFRO_VENV=${AFRO_VENV:-$AFRO_ROOT/.venv}
 export PY=${PY:-$AFRO_VENV/bin/python}
 export PATH=/opt/homebrew/bin:$PATH
+unset _afro_sfx

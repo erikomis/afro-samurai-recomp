@@ -67,7 +67,9 @@ echo "build: $steps steps, $chunks lifted chunks, ${free_gb} GB free on disk"
     refuse "$chunks lifted chunks would rebuild. A target-wide flag or a reconfigure does this; fix that, or set BUILD_ALLOW_FULL=1"
 
 if [ "${AFRO_BUILD_SLOT:-1}" != 0 ]; then
-    mkdir -p "${SLOT:h}" 2>/dev/null
+    mkdir -p -m 700 "${SLOT:h}" 2>/dev/null
+    [[ -d ${SLOT:h} && ! -L ${SLOT:h} && -O ${SLOT:h} ]] \
+        || refuse "${SLOT:h} is not a directory of this user's (a symlink, or someone else's)"
     until mkdir "$SLOT" 2>/dev/null; do
         [ -n "$BUILD_SLOT_WAIT" ] || refuse "shared build slot held by: $(cat "$SLOT/owner" 2>/dev/null)"
         sleep 30
