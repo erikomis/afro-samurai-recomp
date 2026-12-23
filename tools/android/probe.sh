@@ -21,6 +21,10 @@
 #                    reported on the Mac against the unstripped libraries
 #                    -> <label>.perf.txt (by thread, then by symbol)
 #   PROBE_PERF_G=1   record call stacks too (frame pointers), for who calls what
+#   PROBE_PERF_G=dwarf  the same through DWARF unwinding: the build omits frame
+#                    pointers, so fp stacks end at the first frame (heavier:
+#                    keep the window short and the rate lower, PROBE_PERF_HZ)
+#   PROBE_PERF_HZ=<n>  samples per second (default 1000)
 #   PROBE_PERF_OFFCPU=1  count time off the CPU as well (--trace-offcpu): where
 #                    a thread blocks, not only where it runs; needs PROBE_PERF_G
 export PATH=/opt/homebrew/bin:$PATH
@@ -97,7 +101,7 @@ if [ -n "${PROBE_PERF:-}" ] && (( ${PROBE_PERF%%:*} >= secs )); then
 elif [ -n "${PROBE_PERF:-}" ]; then
     p_at=${PROBE_PERF%%:*}; p_dur=${PROBE_PERF#*:}
     ( sleep $p_at
-      adb shell simpleperf record --app $PKG -e cpu-clock -f 1000 --duration $p_dur ${PROBE_PERF_G:+--call-graph fp} ${PROBE_PERF_OFFCPU:+--trace-offcpu} \
+      adb shell simpleperf record --app $PKG -e cpu-clock -f ${PROBE_PERF_HZ:-1000} --duration $p_dur ${PROBE_PERF_G:+--call-graph ${${PROBE_PERF_G:#dwarf}:+fp}${${(M)PROBE_PERF_G:#dwarf}:+dwarf}} ${PROBE_PERF_OFFCPU:+--trace-offcpu} \
           -o /data/local/tmp/afro_perf.data > "$out/$label.perf.rec" 2>&1
       adb pull /data/local/tmp/afro_perf.data "$out/$label.perf.data" >/dev/null 2>&1
       adb shell rm -f /data/local/tmp/afro_perf.data ) &
