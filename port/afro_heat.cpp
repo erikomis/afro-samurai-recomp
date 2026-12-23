@@ -344,6 +344,8 @@ void java_call(const char* method, const char* sig, jvalue arg)
     if (env->ExceptionCheck()) env->ExceptionClear();
     if (cls) env->DeleteLocalRef(cls);
     env->DeleteLocalRef(act);
+    /* Attaching to the JVM renamed this thread "Thread-N". */
+    prctl(PR_SET_NAME, "afro heat", 0, 0, 0);
 }
 
 void vote(float hz)
@@ -753,6 +755,15 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
     const int64_t now = mono_ns();
     s_last_present_ns.store(now);
     s_presents.fetch_add(1);
+    /* The RSX thread named itself before rsx_backend_init, whose window and
+     * surface calls attach it to the JVM, which renames it "Thread-N": the
+     * first tablet run's profiles showed only Thread-3/Thread-4. Put the
+     * name back once, from the first present on that thread. */
+    { static std::atomic<int> renamed{0};
+      if (!renamed.load(std::memory_order_relaxed) && s_rsx_tid == (int32_t)syscall(SYS_gettid)) {
+          prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
+          renamed.store(1, std::memory_order_relaxed);
+      } }
 
     std::lock_guard<std::mutex> lk(s_mu);
     if (s_down) return;

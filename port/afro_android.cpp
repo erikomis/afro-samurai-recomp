@@ -386,6 +386,11 @@ void afro_android_setup(int* argc, char*** argv)
      * tablet: the owner's rule is no visible change. */
     set_default("SPU_LLAR_BACKOFF", "64");
     set_default("SPU_LLAR_PARK", "1");
+    /* SPU_LLAR_MULTI=1: the backoff also sees a poll that walks several
+     * lines. The first tablet run had the SPU worker (spu_0001) polling eight
+     * workload counters in turn at 99.8% of the prime core; one line at a
+     * time, the backoff never started. */
+    set_default("SPU_LLAR_MULTI", "1");
     set_default("SPU_CH_GENWAIT", "1");
     set_default("SPU_FLOAT_RZ", "1");
     /* GPU time of each frame's batches (timestamp queries, read without a
