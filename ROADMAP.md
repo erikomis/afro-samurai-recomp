@@ -410,9 +410,12 @@ a port bug and a bug of the original game are different things.
   has 11 direct callers, so it needs a call put into the lift:
   `tools/apply_ppu_hooks.py` (the post-lift hook from the inFAMOUS port)
   adds one at `0x005E5378` and `tools/rebuild.sh` runs it after the
-  lifter. It is tested on a copy of the chunk, not built yet (chunk 017
-  recompiles; waiting for disk). Without the hook the launcher labels the
-  slider "rebuild" and the port says so in the log.
+  lifter. Built and measured (2026-12-23, the v20 lift, Mac): in the
+  village fight, read every 2 s from the health component, Afro goes from
+  100 to 0 in about 40 s at 100% (hits of 20 and 40), stays at 100 the
+  whole fight at 0%, and ends at 55 at 50% (hits of 5, 10 and 15). Without
+  the hook (a lift made before it) the launcher labels the slider
+  "rebuild" and the port says so in the log.
 - [ ] A move list and combo feedback; skippable cutscenes where the state
   after them is safe to set up. The boot movies already skip with START (the
   menu in about 18 s instead of 85 or more); the in-level cutscenes have not

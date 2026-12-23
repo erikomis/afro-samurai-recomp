@@ -431,9 +431,12 @@ bug do port e bug do jogo original são coisas diferentes.
   AddHealth, então a cura não muda. O AddHealth tem 11 chamadas diretas,
   então precisa de uma chamada posta no lift: `tools/apply_ppu_hooks.py` (o
   hook pós-lift do port do inFAMOUS) põe uma em `0x005E5378` e o
-  `tools/rebuild.sh` o roda depois do lifter. Testado numa cópia do chunk,
-  ainda não compilado (o chunk 017 recompila; esperando disco). Sem o hook
-  o launcher marca o controle com "recompilar" e o port avisa no log.
+  `tools/rebuild.sh` o roda depois do lifter. Compilado e medido
+  (23/12/2026, lift v20, Mac): na luta da vila, lendo a vida do componente
+  a cada 2 s, o Afro vai de 100 a 0 em uns 40 s com 100% (golpes de 20 e
+  40), fica em 100 a luta inteira com 0%, e termina com 55 com 50% (golpes
+  de 5, 10 e 15). Sem o hook (um lift feito antes dele) o launcher marca o
+  controle com "recompilar" e o port avisa no log.
 - [ ] Uma lista de golpes e feedback de combos; cutscenes puláveis onde o
   estado depois delas for seguro de montar. Os vídeos do boot já
   são pulados com START (o menu em uns 18 s em vez de 85 ou mais); as
