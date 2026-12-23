@@ -17,12 +17,16 @@ decrypted here and that list replaces PARAM.PFD.
 
 The save's first bytes are the level it resumes in
 (ps3/levels/corrupt_lord/corrupt_lord.ntg) and the word at 0x94 the checkpoint.
---level writes another level there (a folder name under levels/ in ps3.psarc:
-combatintro, corrupt_lord, corrupt_lord_b, kumagate, okiku, empty_seven,
-empty_seven_b, school, eastpass, ninja_ninja, afrodroid, afrodroid_b,
-justicearena), with --checkpoint (default 0). Experimental: the checkpoint ids
-of each level are not known, and the rest of the save (progress, items) stays
-that of SRC.
+--level writes another level there: a folder under levels/ in ps3.psarc
+(combatintro, corrupt_lord, corrupt_lord_b, kumagate, empty_seven,
+empty_seven_b, eastpass, ninja_ninja, afrodroid, afrodroid_b, justicearena), or
+for the two levels split in parts, folder/part (okiku/level_okiku1,
+okiku/level_okiku2, school/level_school1 .. school/level_school3), with
+--checkpoint (default 0). Experimental: no level but corrupt_lord (checkpoint
+20, the owner's save) and afrodroid_b (880, the Apollo save) has a known
+checkpoint id, the path the game writes for a part is a guess
+(ps3/levels/okiku/level_okiku1/level_okiku1.ntg), and the rest of the save
+(progress, items) stays that of SRC.
 
 FILE (default ~/Library/Application Support/afro-samurai-recomp/keys/
 savedata_keys.txt), key=value lines, mode 600, never in this repository:
@@ -95,7 +99,8 @@ def decrypt(data, key, size):
 
 
 def set_level(data, level, checkpoint):
-    path = f"ps3/levels/{level}/{level}.ntg".encode("ascii")
+    leaf = level.rstrip("/").split("/")[-1]
+    path = f"ps3/levels/{level.rstrip('/')}/{leaf}.ntg".encode("ascii")
     if len(path) >= LEVEL_BYTES:
         sys.exit(f"level name too long: {level}")
     data = bytearray(data)
