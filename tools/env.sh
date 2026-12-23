@@ -34,6 +34,14 @@ export AFRO_EBOOT_BIN=${AFRO_EBOOT_BIN:-$AFRO_GAME/EBOOT.BIN}
 export AFRO_ANALYSIS=${AFRO_ANALYSIS:-$AFRO_ROOT/analysis/$AFRO_TITLE_ID$_afro_sfx}
 export AFRO_RECOMP=${AFRO_RECOMP:-$AFRO_ROOT/recompiled/$AFRO_TITLE_ID$_afro_sfx}
 export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID$_afro_sfx}
+# SPU lifts with the guest registers in C locals and the float range checks
+# deferred (the v0.20 lifter; Heavenly Sword measured its job solver loop at
+# 73 -> 34 ns a constraint and +2 fps on Android with them). The lifter reads
+# these itself, so lift_spu.sh, lift_jobs.sh and lift_fmod_plugins.sh all get
+# them. AFRO_SPU_PROMOTE=0 lifts plainly.
+if [[ -n $_afro_sfx && ${AFRO_SPU_PROMOTE:-1} != 0 ]]; then
+    export SPU_LIFT_PROMOTE_REGS=1 SPU_LIFT_DEFER_FLOAT=1
+fi
 # The lifted SPU images and their registration TUs (never committed).
 export AFRO_SPU=${AFRO_SPU:-$AFRO_ROOT/port/spu$_afro_sfx}
 export AFRO_ISO_DIR=${AFRO_ISO_DIR:-$AFRO_ROOT/game_iso}
