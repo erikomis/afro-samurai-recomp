@@ -157,7 +157,8 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 - [ ] Watch the logs for more "unresolved indirect call" targets and add
   their tables to `tools/jumptables.txt` (or let the scan find them). None
   in a 10-minute run into the village (2026-11-11), none in 30 minutes of
-  the village fight on v20 (2026-12-23).
+  the village fight on v20 (2026-12-23), none and no error in a run of each
+  of the 14 levels (2026-12-23, below).
 - [x] The two known skinning-chain jobs extracted from the EBOOT at rebuild
   time (`tools/extract_jobs.py`), verified byte-for-byte against runtime dumps.
 
@@ -187,7 +188,15 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 ### Gameplay
 
 - [ ] The whole story played through, level by level: bosses, QTEs, deaths,
-  checkpoints, the ending.
+  checkpoints, the ending. Every level opens (2026-12-23): a save made on a
+  PS3 (Apollo's "All Treasures Unlocked", near the end) pointed at each of
+  the 14 level files in `ps3.psarc` with `tools/install_savedata.py --level`
+  (the save's CRC rewritten) loads with Continue on the Mac, v20: in 95 s
+  afrodroid, corrupt_lord_b, eastpass, empty_seven, empty_seven_b,
+  kumagate, level_school2, level_school3 and ninja_ninja are in a fight;
+  combatintro, justicearena, level_okiku1, level_okiku2 and level_school1
+  are in their opening scene. No unresolved indirect call and no error in
+  any of the 14 logs. Bosses and the ending not reached by hand yet.
 - [ ] Saves across sessions (checkpoint, quit, Continue). Checked
   (2026-11-14): with a save on disk the menu opens on Continue, and it
   loads the checkpoint into the game. Still to see: the game writing a new

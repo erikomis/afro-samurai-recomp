@@ -159,7 +159,8 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 - [ ] Vigiar os logs por mais alvos de "unresolved indirect call" e
   acrescentar as tabelas deles ao `tools/jumptables.txt` (ou deixar a busca
   achá-las). Nenhum num teste de 10 minutos até a vila (11/11/2026), nem
-  em 30 minutos da luta na vila no v20 (23/12/2026).
+  em 30 minutos da luta na vila no v20 (23/12/2026), nem (e nenhum erro)
+  num teste de cada uma das 14 fases (23/12/2026, abaixo).
 - [x] Os dois jobs conhecidos da cadeia de skinning extraídos do EBOOT no
   rebuild (`tools/extract_jobs.py`), conferidos byte a byte com dumps de execução.
 
@@ -188,7 +189,16 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 ### Gameplay
 
 - [ ] A história inteira jogada, fase por fase: chefes, QTEs, mortes,
-  checkpoints, o final.
+  checkpoints, o final. Todas as fases abrem (23/12/2026): um save feito num
+  PS3 (o "All Treasures Unlocked" do Apollo, perto do fim) apontado para
+  cada um dos 14 arquivos de fase do `ps3.psarc` com
+  `tools/install_savedata.py --level` (o CRC do save reescrito) carrega com
+  Continuar no Mac, v20: em 95 s afrodroid, corrupt_lord_b, eastpass,
+  empty_seven, empty_seven_b, kumagate, level_school2, level_school3 e
+  ninja_ninja estão em luta; combatintro, justicearena, level_okiku1,
+  level_okiku2 e level_school1 estão na cena de abertura. Nenhum
+  "unresolved indirect call" e nenhum erro nos 14 logs. Chefes e o final
+  ainda não alcançados jogando.
 - [ ] Saves entre sessões (checkpoint, sair, Continuar). Conferido
   (14/11/2026): com um save no disco o menu abre com Continue, e ele
   carrega o checkpoint e entra no jogo. Falta ver o jogo gravar um
