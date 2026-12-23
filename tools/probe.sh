@@ -36,6 +36,14 @@ snap=${PROBE_SNAP:-0}
 # <s>, every thread's stacks, into <label>.sample.txt (the profile for a
 # scene: the hot lifted functions, which thread runs them).
 samp_at=${PROBE_SAMPLE%%:*} samp_for=${PROBE_SAMPLE##*:}
+# CPU seconds of a process (ps time: [dd-]hh:mm:ss.cc or mm:ss.cc).
+probe_cpu() {
+    local v=$(ps -o time= -p $1 2>/dev/null | tr -d ' ') d=0 sec=0
+    [ -n "$v" ] || return
+    [[ $v == *-* ]] && { d=${v%%-*}; v=${v#*-}; }
+    for part in ${(s.:.)v}; do sec=$(( sec * 60 + ${part%%.*} )); done
+    echo $(( d * 86400 + sec ))
+}
 [ -n "${PROBE_SAMPLE:-}" ] || samp_at=-1
 while kill -0 $pid 2>/dev/null && (( t < secs )); do
     sleep 1; (( t++ ))
@@ -49,8 +57,18 @@ while kill -0 $pid 2>/dev/null && (( t < secs )); do
             done
             kids=$(for k in ${=kids}; do pgrep -P $k; done)
         done
-        [ -n "$game" ] && { sample $game $samp_for -mayDie -file "$out/$label.sample.txt" >/dev/null 2>&1 &
-                            echo "probe: sampling pid $game for ${samp_for}s at ${t}s"; }
+        # PROBE_NOSAMPLE=1: the CPU window alone (sample suspends the threads
+        # to walk their stacks and drags the frame rate down while it runs).
+        [ -n "$game" ] && { [ "${PROBE_NOSAMPLE:-0}" = 1 ] ||
+                              { sample $game $samp_for -mayDie -file "$out/$label.sample.txt" >/dev/null 2>&1 &
+                                echo "probe: sampling pid $game for ${samp_for}s at ${t}s"; }
+                            cpu0=$(probe_cpu $game); }
+    fi
+    # The game's CPU time over the sampling window, as % of one core.
+    if [ -n "${game:-}" ] && (( t == samp_at + samp_for )); then
+        cpu1=$(probe_cpu $game)
+        [ -n "$cpu0" ] && [ -n "$cpu1" ] &&
+            echo "probe: game CPU over ${samp_for}s: $(( (cpu1 - cpu0) * 100 / samp_for ))% of a core" | tee -a "$log"
     fi
     if (( snap > 0 && t % snap == 0 )) && [ -f "$out/$label.ppm" ]; then
         cp "$out/$label.ppm" "$out/${label}_t$(printf %03d $t).ppm"

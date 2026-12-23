@@ -223,15 +223,16 @@ if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
+    # [HS] SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.)
+    # in the lifted SPU code; each is a load and test of a weak global after
+    # every LS access (through the GOT in a shared object), and even never
+    # taken it splits the scheduled block around it. On the Mac too since
+    # v0.20: a debugging session builds with -DAFRO_SPU_LS_DIAG=ON.
+    option(AFRO_SPU_LS_DIAG "Keep the SPU local-store probes in the lifted code" OFF)
+    if(NOT AFRO_SPU_LS_DIAG)
+        set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
+    endif()
     if(ANDROID)
-        # [HS] SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.)
-        # in the lifted SPU code; each is a load and test of a weak global after
-        # every LS access, through the GOT in a shared object.
-        # -DAFRO_SPU_LS_DIAG=ON keeps them.
-        option(AFRO_SPU_LS_DIAG "Android: keep the SPU local-store probes in the lifted code" OFF)
-        if(NOT AFRO_SPU_LS_DIAG)
-            set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
-        endif()
         set_source_files_properties(${SPU_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")
     elseif(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")

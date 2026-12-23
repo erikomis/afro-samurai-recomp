@@ -655,6 +655,14 @@ static void afro_defaults(void)
      *     without them it halted on its guard every run, and a run whose
      *     garbage passed PUT its local store over the PPU text at 0x10000. */
     setenv("SPURS_JOB_CTX_V1", "1", 0);
+    /* SPU_FLOAT_RZ  single-precision SPU float ops run natively in the
+     *     round-toward-zero mode the SPU itself uses (exact; v0.20 toolkit).
+     *     That skinning job (job_8B2B4776E3A079D8) is the game's heaviest
+     *     code: its 0x380 body is fm/fma/cuflt work, and without the mode
+     *     cuflt fell back to the scalar reference lane by lane. Village
+     *     fight, 45 s, Mac: 217% -> 180% of a core, fps unchanged (29.9,
+     *     no second under 29). Android sets it in afro_android.cpp. */
+    setenv("SPU_FLOAT_RZ", "1", 0);
     /* Frame pacing (30 fps). The title prepares each frame with
      * cellGcmSetPrepareFlip, folds the returned buffer id into its frame-ready
      * label, flips it from its vblank handler every 2nd vblank with
