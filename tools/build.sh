@@ -52,6 +52,7 @@ release_slot() {
     [ -n "$SLOT_MINE" ] && grep -qF "pid $$" "$SLOT/owner" 2>/dev/null && { rm -f "$SLOT/owner"; rmdir "$SLOT" 2>/dev/null; }
 }
 trap 'release_slot; rm -rf "$LOCK"' EXIT
+trap 'exit 143' TERM INT HUP   # a killed build still runs the EXIT trap
 
 # ninja -n stops at CMake's glob re-check when the manifest is build.ninja, so
 # regenerate first and count against a copy under another name.
