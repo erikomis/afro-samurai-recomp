@@ -1,0 +1,141 @@
+# Android port: scaffolding
+
+**State: scaffolding only. Nothing here has been built or run yet.** No NDK
+configure, no compile, no APK, no run on a tablet. The files are the Heavenly
+Sword port's Android build (`../Heavenly-Sword-recomp`, `docs/ANDROID.md`
+there), adapted to this port's names and tools, so that the first build has
+somewhere to start.
+
+The goal is the one HS has: a native arm64 build of the same lift as the Mac
+port, drawn with Vulkan, built on the player's Mac from their own disc. The
+APK carries no game data and no keys and is never published. First target:
+the tablet the other ports test on (Lenovo Idea Tab Pro TB390FU, Snapdragon
+8s Gen 4, Adreno 825, Android 16), at a steady 30 fps.
+
+## What came from Heavenly Sword
+
+| here | from HS | changes |
+|---|---|---|
+| `android/CMakeLists.txt` | same file | `HS_*` -> `AFRO_*` |
+| `android/app/` | same tree | package `io.github.afrosamurairecomp`, `AfroActivity` (was `HSActivity`), app name "Afro Samurai"; `AFRO_TOUCH*`, `AFRO_TILT*` in `env.txt`; tilt (the tablet as the SIXAXIS) is opt-in, `AFRO_TILT=1`, as nobody has checked whether Afro reads the DS3's tilt |
+| `port/afro_android.cpp` | `port/hs_android.cpp` | see below |
+| `port/CMakeLists.txt` | its `ANDROID` branches | `libmain.so`, `AFRO_ANDROID_CPU`, `AFRO_ANDROID_SSP`, `AFRO_SPU_LS_DIAG`, `AFRO_PGO*`, `AFRO_PPU_OPT` (default `-O1`, as on the Mac: Afro's chunks are far bigger than HS's) |
+| `port/main.cpp` | its `__ANDROID__` branches | Vulkan backend selection, `SDL_main`, the guest on a 256 MB thread, ADPF frame reports (`AFRO_ADPF_TARGET_MS`, default 28) |
+| `tools/android/*.sh`, `tar_stream.py` | same scripts | `AFRO_*` names, the v20 toolkit forced, Afro's disc and saves, `tools/slot.sh` |
+| `tools/lift_opt.py` (+ `.LICENSE`) | same file, unchanged | vendored by HS from the Demon's Souls recomp (MIT) |
+
+The Mac build does not change: every addition is under `if(ANDROID)` /
+`#ifdef __ANDROID__`, except `glyphs.cpp`, whose Android branch keeps the
+PlayStation prompts with no controller connected (the touch pad shows them).
+
+### `afro_android.cpp`
+
+Kept from `hs_android.cpp`: the folders and symlinks `tools/run.sh` makes,
+`env.txt` (`VAR=value` per line, wins over every default), the log
+(`files/log/boot-last.log` and logcat tag `AfroSamurai`), the ADPF session
+(`AFRO_ADPF=0` off), the Adreno clock hold (`AFRO_ADRENO_TURBO=0` off), 1 us
+timer slack, the PGO counter writer, the touch-pad and tilt JNI entries.
+
+Generic defaults kept, each marked `[HS]` in the source because it was
+measured on Heavenly Sword, not here: `PS3RECOMP_VK_SWAPCHAIN_MAX_H=720`,
+`PS3_FRAMECLOCK_US=250`, `VK_DRAW_BATCH_ASYNC=1`, `VK_NARROW_BARRIERS=1`,
+`AUDIO_ELASTIC=16` (the Mac runs Afro at 1), `PS3_AUDIO_DOWNMIX=itu`,
+`PPU_HOTREAD=0`, `SPU_SPIN_WATCH=0`, `SPU_DMA_REPEAT_LIMIT=0`,
+`SPU_RECENT_PC=0`, `SPU_LOCKLINE_SPIN=512`, `PS3RECOMP_ENG_TEXHASH_EVERY=32`.
+`SPU_LLAR_PARK` is not set: the v20 toolkit has no such knob.
+`PS3_FRAMECLOCK_US=250` deserves a measurement first: HS relies on a
+`put` doorbell that the v20 toolkit does not have, and Afro's Mac default is
+1000.
+
+Dropped as Heavenly Sword's own: the job-wait WFE (`HS_JOBWAIT_WFE`,
+`tools/ppu_spin_wfe.py` on `func_00CAE0E8`/`13C`), the gamma lift
+(`PS3_GAMMA=1.22`), and the thread placer (FMOD's threads by HS's names to
+chosen clusters at nice -16; neutral for HS's frame rate).
+
+## Device layout
+
+Everything lives in the app's internal storage (`files/`), as on HS:
+
+    disc/PS3_DISC.SFB, disc/PS3_GAME/   the disc, streamed from the ISO
+    elf/EBOOT.elf                       the EBOOT decrypted on the Mac
+    input.toml                          port/input.toml
+    rpcs3/dev_hdd0/home/00000001/savedata, rpcs3/dev_hdd1/cache
+    rpcs3/{overlay.ini,input.toml}      optional (push_data.sh settings)
+    dev_flash/                          optional: RPCS3's firmware tree
+    vfs/                                symlinks into disc/, made by the app
+    cache/{spirv,pipeguard}, cache/vk_pipelines.bin
+    env.txt, log/
+
+## How to build (when it is time)
+
+On the Mac, with the v20 toolkit (`../ps3recomp-afro20`) and its lift made
+first (`AFRO_TOOLKIT=v20 tools/rebuild.sh analyse lift spu`); the Android
+scripts set `AFRO_TOOLKIT=v20` themselves.
+
+    tools/android/build.sh --configure   # NDK configure into build/android-arm64
+    BUILD_ALLOW_FULL=1 tools/android/build.sh   # libSDL2.so + libmain.so
+    tools/android/package_apk.sh         # build/android-arm64/afrosamurai.apk
+    tools/android/install.sh             # install, then push_data.sh: disc elf input saves flash
+    tools/android/probe.sh first 120     # a timed run: log, logcat, screenshots
+
+Needs: an SDK with an NDK (`ANDROID_HOME`, or the shared
+`/Users/Shared/r1android/toolchains/sdk` when this user owns it), SDL 2.32
+and glslang 15 sources under `~/Android/src` (or `AFRO_ANDROID_SRC`; glslang
+with SPIRV-Tools and SPIRV-Headers in `External/`), a JDK 17. HS's launcher
+fetches these with `tools/android_apk.sh`; that script is not ported yet.
+
+`build.sh` takes `cache/build.lock` (one build per checkout, shared with
+`tools/build.sh`) and the Mac's shared build slot (`tools/slot.sh`;
+`BUILD_SLOT_WAIT=1` waits for it), refuses more than 6 lifted chunks unless
+`BUILD_ALLOW_FULL=1`, and stops on low memory or disk. The PPU lift is
+compiled from `tools/lift_opt.py`'s copy in `cache/lift_opt/BLUS30264-v20`
+(`AFRO_LIFT_OPT=0`: the plain lift) with the passes
+`drain,cr,noalias,nan,tail,cs`. Not `so`, which HS uses: Afro's lift has
+overflow-enabled instructions that set XER.SO (775 writes in the v0.19 lift),
+so dropping SO from the compares would be wrong.
+
+PGO, as on HS (worth about a fifth there, and opt-in because HS saw
+profile-only guest corruption): `tools/android/pgo.sh generate`, play with
+that APK, `pgo.sh pull`, `pgo.sh use`.
+
+Every script that touches the tablet takes the shared lock
+`/Users/Shared/r1android/device-<serial>.lock` (`tools/android/device.sh`,
+HS's protocol unchanged: owner line, `.want` queue, 15 min stale rule,
+livelock guard), and never takes over a lock whose owner line starts with
+"erik". `package_apk.sh --install` goes through `install.sh` for that
+reason.
+
+## Plan (HS's, adapted), each step measured on the tablet before and after
+
+1. **First build.** Configure and compile; fix what v0.20 + this port's
+   `main.cpp` need (see below). Boot to the menu with the Vulkan backend.
+2. **The game's own requirements on Vulkan.** Afro's Mac fixes are env knobs
+   in `afro_defaults()` and toolkit code shared by both backends; anything
+   Metal-only (the in-game menu, `ps3_overlay.mm`; frame generation; the
+   texture-pack and tone paths if they are Metal-side) is missing on Vulkan.
+3. **Frames in flight, shaders compiled on the Mac, pipeline prewarm,
+   tiler-friendly passes** (HS's plan items 1-4): these are toolkit work that
+   HS and the other ports share.
+4. **Compiler flags and lift_opt** (in place), then **PGO**.
+5. **Threads**: look at Afro's thread names under `top -H`, then decide on
+   ADPF membership, audio priority and placement (HS's placer is not ported).
+6. **SPU code in registers** (`spu_lifter.py --promote-regs`,
+   `--defer-float-checks`) for Afro's job modules and FMOD's mixer, as HS did.
+
+## To check at the first NDK build
+
+- `#include "host_worker_qos.h"` is inside `extern "C"` in `main.cpp`, so the
+  weak `ps3_android_adpf_register_thread` it declares has C linkage and
+  binds to `afro_android.cpp`'s definition.
+- `text_ro_arm` (AFRO_TEXT_RO) prints no host backtrace on Android:
+  `backtrace()` is API 33 in bionic and the build targets 31.
+- `SDL2/SDL.h` and `SDL_AndroidGetInternalStoragePath` from the SDL source
+  tree, as on HS.
+- The lifted chunks at `-O1` (tens of MB each, far bigger than HS's):
+  compiler memory with `-g0`, and the time a full build takes under the
+  build guard.
+- `rsx_draw_engine_set_texture_hook` (glyphs.cpp) and memscan.cpp in a
+  shared object.
+- `afro_defaults()`'s knobs are all read somewhere in the v20 toolkit
+  (checked by name, 2026-12-22), but their behaviour on v20 has only been
+  seen on the Mac, if at all.
