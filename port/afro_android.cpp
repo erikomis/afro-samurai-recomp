@@ -142,250 +142,17 @@ static void link_to(const std::string& target, const std::string& link)
 }
 
 /* ---------------------------------------------------------------------------
- * Keeping the SoC clocked for a frame loop
- *
- * The game is bursty: the main PPU thread and the SPU job threads work a few
- * milliseconds, then wait on each other. Android's governors read the gaps as
- * idle and drop the clocks, and the next burst starts slow. Two native levers,
- * as the Resistance port (same tablet) uses them, after libadrenotools and
- * soyjxck/dod3-recomp:
- *
- *  - ADPF (APerformanceHint): one session told the frame budget and what each
- *    frame actually took, so the scheduler raises clocks ahead of a miss.
- *    Resolved with dlsym: the symbols are API 33/34. AFRO_ADPF=0 turns it off.
- *  - Adreno turbo: KGSL_PROP_PWRCTRL on /dev/kgsl-3d0 holds the GPU clock
- *    while the app is in front (given back in the background and at exit).
- *
- * Heat (2026-12-22, the owner: 100-105 C is not acceptable; the shared report
- * /Users/Shared/r1android/research/reports/android-cpu-heat-ideas-2026-12-22.md
- * sections 0-2 and 11). The other ports' defaults boost everything; this one
- * starts without them:
- *  - turbo OFF unless AFRO_ADRENO_TURBO=1: the GPU needs a fraction of the
- *    frame and shares the SoC's thermal budget with the CPU;
- *  - the session holds the critical path only, the guest's main PPU thread
- *    and the RSX FIFO thread (afro_android_main_thread/_rsx_thread); the
- *    other workers no longer join (PS3RECOMP_WORKER_QOS=0, which also leaves
- *    them Android's default timer slack). AFRO_ADPF_ALL=1 brings back the
- *    old session of every worker with 1 us slack;
- *  - the target is the real frame period (AFRO_ADPF_TARGET_MS, 33.3) and the
- *    actual is the main PPU thread's CPU time over the frame, not the wall
- *    time between presents, so waits do not read as work and a frame under
- *    30 fps does not ask for clocks forever. AFRO_ADPF_ACTUAL=wall reverts;
- *  - 1 us timer slack on the frame clock's thread alone.
- * Core pinning is not used: it measured worse on this SoC in the Resistance 2
- * port (8.5 against 12.5 fps).
+ * Clocks, heat and frame pacing live in afro_heat.cpp (turbo, the ADPF
+ * sessions, load hints, thermal headroom, the frame-rate vote, the thread
+ * names of the critical path).
  * -----------------------------------------------------------------------*/
-#define AFRO_KGSL_IOC_TYPE      0x09
-#define AFRO_KGSL_PROP_PWRCTRL  0xE
-struct afro_kgsl_prop { unsigned int type; void* value; size_t sizebytes; };
-#define AFRO_IOCTL_KGSL_SETPROPERTY _IOW(AFRO_KGSL_IOC_TYPE, 0x32, struct afro_kgsl_prop)
-
-static bool env_off(const char* name)
-{
-    const char* e = getenv(name);
-    return e && (strcmp(e, "0") == 0 || strcasecmp(e, "off") == 0);
-}
-
-static std::atomic<int> s_turbo{0};
-
-static void set_turbo(int enable)
-{
-    if (enable) {   /* off by default (heat, above): AFRO_ADRENO_TURBO=1 holds the clock */
-        const char* e = getenv("AFRO_ADRENO_TURBO");
-        if (!(e && strcmp(e, "1") == 0)) return;
-    }
-    const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
-    if (fd < 0) return;
-    uint32_t pwrctrl = enable ? 0u : 1u;   /* 0: no idle power control, clocks held */
-    afro_kgsl_prop prop = { AFRO_KGSL_PROP_PWRCTRL, &pwrctrl, sizeof pwrctrl };
-    const int rc = ioctl(fd, AFRO_IOCTL_KGSL_SETPROPERTY, &prop);
-    close(fd);
-    if (rc == 0 && s_turbo.exchange(enable ? 1 : 0) != (enable ? 1 : 0))
-        printf("[android] Adreno turbo %s\n", enable ? "on" : "off");
-}
-
-struct APerformanceHintManager;
-struct APerformanceHintSession;
-
-namespace {
-
-constexpr int kMaxTids = 32;
-
-struct AdpfApi {
-    APerformanceHintManager* (*getManager)(void);
-    APerformanceHintSession* (*createSession)(APerformanceHintManager*, const int32_t*, size_t, int64_t);
-    int64_t (*getPreferredUpdateRateNanos)(APerformanceHintManager*);
-    int (*updateTargetWorkDuration)(APerformanceHintSession*, int64_t);
-    int (*reportActualWorkDuration)(APerformanceHintSession*, int64_t);
-    void (*closeSession)(APerformanceHintSession*);
-    int (*setThreads)(APerformanceHintSession*, const pid_t*, size_t);
-};
-
-std::mutex s_mu;
-AdpfApi s_api;
-APerformanceHintManager* s_mgr;
-APerformanceHintSession* s_sess;
-bool s_tried, s_down;
-int32_t s_tids[kMaxTids];
-int s_ntids;
-int64_t s_rate_ns, s_target_ns, s_last_report_ns, s_pending_max_ns;
-/* The main PPU thread's CPU clock, and its reading at the last frame. */
-clockid_t s_main_clock;
-bool s_main_clock_ok, s_actual_wall;
-int64_t s_main_cpu_prev;
-
-int64_t mono_ns()
-{
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
-}
-
-void prune_locked()
-{
-    const pid_t pid = getpid();
-    int keep = 0;
-    for (int i = 0; i < s_ntids; i++)
-        if (syscall(SYS_tgkill, pid, (pid_t)s_tids[i], 0) == 0) s_tids[keep++] = s_tids[i];
-    s_ntids = keep;
-}
-
-void push_threads_locked()
-{
-    prune_locked();
-    if (!s_sess || !s_api.setThreads || s_ntids <= 0) return;
-    pid_t pids[kMaxTids];
-    for (int i = 0; i < s_ntids; i++) pids[i] = s_tids[i];
-    s_api.setThreads(s_sess, pids, (size_t)s_ntids);
-}
-
-void close_locked(const char* why, int rc)
-{
-    fprintf(stderr, "[adpf] %s failed (%d): session closed\n", why, rc);
-    if (s_sess && s_api.closeSession) s_api.closeSession(s_sess);
-    s_sess = nullptr;
-    s_target_ns = s_last_report_ns = s_pending_max_ns = 0;
-}
-
-void init_locked()
-{
-    s_tried = true;
-    if (env_off("AFRO_ADPF")) { fprintf(stderr, "[adpf] off (AFRO_ADPF)\n"); return; }
-    void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-    if (!lib) return;
-#define AFRO_SYM(f, n) s_api.f = reinterpret_cast<decltype(s_api.f)>(dlsym(lib, n))
-    AFRO_SYM(getManager, "APerformanceHint_getManager");
-    AFRO_SYM(createSession, "APerformanceHint_createSession");
-    AFRO_SYM(getPreferredUpdateRateNanos, "APerformanceHint_getPreferredUpdateRateNanos");
-    AFRO_SYM(updateTargetWorkDuration, "APerformanceHint_updateTargetWorkDuration");
-    AFRO_SYM(reportActualWorkDuration, "APerformanceHint_reportActualWorkDuration");
-    AFRO_SYM(closeSession, "APerformanceHint_closeSession");
-    AFRO_SYM(setThreads, "APerformanceHint_setThreads");
-#undef AFRO_SYM
-    if (!s_api.getManager || !s_api.createSession || !s_api.getPreferredUpdateRateNanos ||
-        !s_api.updateTargetWorkDuration || !s_api.reportActualWorkDuration || !s_api.closeSession ||
-        !(s_mgr = s_api.getManager())) {
-        dlclose(lib);
-        s_api = {};
-        s_mgr = nullptr;
-        return;
-    }
-    s_rate_ns = s_api.getPreferredUpdateRateNanos(s_mgr);
-}
-
-}  // namespace
-
-static void adpf_add(int32_t tid)
-{
-    if (tid <= 0) return;
-    std::lock_guard<std::mutex> lk(s_mu);
-    if (s_down) return;
-    for (int i = 0; i < s_ntids; i++)
-        if (s_tids[i] == tid) return;
-    if (s_ntids >= kMaxTids) prune_locked();
-    if (s_ntids >= kMaxTids) return;
-    s_tids[s_ntids++] = tid;
-    push_threads_locked();
-}
-
-/* The toolkit's workers (host_worker_qos.h). With the default
- * PS3RECOMP_WORKER_QOS=0 they never call this; AFRO_ADPF_ALL=1 lets them in. */
-extern "C" void ps3_android_adpf_register_thread(int32_t tid)
-{
-    adpf_add(tid);
-}
-
-/* Once per presented frame, from the frame clock (main.cpp): the frame
- * budget and how long this frame took, present to present. */
-extern "C" void afro_android_frame(int64_t target_ns, int64_t actual_ns)
-{
-    std::lock_guard<std::mutex> lk(s_mu);
-    if (s_down) return;
-    if (!s_tried) {
-        init_locked();
-        const char* a = getenv("AFRO_ADPF_ACTUAL");
-        s_actual_wall = a && strcmp(a, "wall") == 0;
-        fprintf(stderr, "[adpf] actual = %s\n", s_actual_wall || !s_main_clock_ok
-                ? "wall time between presents" : "main PPU thread CPU time");
-    }
-    if (!s_mgr) return;
-    if (!s_actual_wall && s_main_clock_ok) {
-        timespec ts;
-        if (clock_gettime(s_main_clock, &ts) == 0) {
-            const int64_t cpu = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
-            const int64_t d = s_main_cpu_prev ? cpu - s_main_cpu_prev : 0;
-            s_main_cpu_prev = cpu;
-            if (d <= 0) return;   /* first frame */
-            actual_ns = d;
-        }
-    }
-    if (!s_sess) {
-        prune_locked();
-        if (s_ntids <= 0) return;
-        s_sess = s_api.createSession(s_mgr, s_tids, (size_t)s_ntids, target_ns);
-        if (!s_sess) {
-            fprintf(stderr, "[adpf] createSession failed (%d threads): off\n", s_ntids);
-            s_mgr = nullptr;
-            return;
-        }
-        s_target_ns = target_ns;
-        fprintf(stderr, "[adpf] session: %d threads, target %.1f ms, setThreads %s\n",
-                s_ntids, target_ns / 1e6, s_api.setThreads ? "yes" : "no");
-    }
-    if (target_ns != s_target_ns) {
-        const int rc = s_api.updateTargetWorkDuration(s_sess, target_ns);
-        if (rc) { close_locked("updateTargetWorkDuration", rc); return; }
-        s_target_ns = target_ns;
-    }
-    if (actual_ns < 100000) actual_ns = 100000;
-    if (actual_ns > 250000000) actual_ns = 250000000;
-    /* No faster than the manager wants; keep the worst frame in between. */
-    const int64_t now = mono_ns();
-    if (s_rate_ns > 0 && s_last_report_ns && now - s_last_report_ns < s_rate_ns * 3 / 4) {
-        if (actual_ns > s_pending_max_ns) s_pending_max_ns = actual_ns;
-        return;
-    }
-    if (s_pending_max_ns > actual_ns) actual_ns = s_pending_max_ns;
-    s_pending_max_ns = 0;
-    const int rc = s_api.reportActualWorkDuration(s_sess, actual_ns);
-    if (rc) { close_locked("reportActualWorkDuration", rc); return; }
-    s_last_report_ns = now;
-}
-
-static void adpf_reset_clock()
-{
-    std::lock_guard<std::mutex> lk(s_mu);
-    s_target_ns = s_last_report_ns = s_pending_max_ns = 0;
-}
-
-static void perf_atexit()
-{
-    set_turbo(0);
-    std::lock_guard<std::mutex> lk(s_mu);
-    s_down = true;
-    if (s_sess && s_api.closeSession) s_api.closeSession(s_sess);
-    s_sess = nullptr;
-}
+extern "C" void afro_heat_set_turbo(int enable);
+extern "C" void afro_heat_reset_clock(void);
+extern "C" void afro_heat_atexit(void);
+extern "C" void afro_heat_start(void);
+static void set_turbo(int enable) { afro_heat_set_turbo(enable); }
+static void adpf_reset_clock() { afro_heat_reset_clock(); }
+static void perf_atexit() { afro_heat_atexit(); }
 
 #ifdef AFRO_PGO_GENERATE
 extern "C" void __llvm_profile_set_filename(const char*);   /* compiler-rt's profile runtime */
@@ -413,35 +180,6 @@ static int lifecycle_watch(void*, SDL_Event* ev)
     return 1;
 }
 
-/* ---------------------------------------------------------------------------
- * Thread names
- *
- * The guest's main thread and the RSX FIFO thread named for simpleperf and
- * top -H (main.cpp calls these). Heavenly Sword also moved threads between
- * the core clusters here (a placer loop over /proc/self/task); that is left
- * out: it was neutral for HS's frame rate, and what it did for audio was tied
- * to HS's FMOD thread names. Look at Afro's thread names on the tablet first.
- * -----------------------------------------------------------------------*/
-/* The guest's main PPU thread: the frame's critical path. Named for profiles,
- * in the ADPF session, and its CPU clock is the session's actual. */
-extern "C" void afro_android_main_thread(void)
-{
-    prctl(PR_SET_NAME, "ppu main", 0, 0, 0);
-    {
-        std::lock_guard<std::mutex> lk(s_mu);
-        s_main_clock_ok = pthread_getcpuclockid(pthread_self(), &s_main_clock) == 0;
-    }
-    adpf_add((int32_t)syscall(SYS_gettid));
-}
-
-/* The RSX FIFO thread, which runs the frame clock: the one thread that needs
- * microsecond sleeps (1 us timer slack), and in the session. */
-extern "C" void afro_android_rsx_thread(void)
-{
-    prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
-    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
-    adpf_add((int32_t)syscall(SYS_gettid));
-}
 
 #ifdef AFRO_PGO_GENERATE
 /* The instrumented build (AFRO_PGO=generate): the counters go to
@@ -642,14 +380,23 @@ void afro_android_setup(int* argc, char*** argv)
     /* A tablet's accelerometer is not a pad: SDL would list it as joystick 0. */
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 
-    /* Heat: no process-wide 1 us timer slack (HS sets it): only the frame
-     * clock's thread gets it (afro_android_rsx_thread). The toolkit's workers
-     * neither set it nor join ADPF unless AFRO_ADPF_ALL=1. */
+    /* Heat (afro_heat.cpp): no process-wide 1 us timer slack (HS sets it);
+     * the frame clock's thread alone gets it, the toolkit's workers go back
+     * to Android's default and into a power-efficient ADPF session. */
+    /* FIFO present: the vsync wait instead of MAILBOX, which Qualcomm calls a
+     * heat cost for no benefit once the game holds its rate. The panel runs
+     * at 120/144 Hz, so a frame that misses waits 7-8 ms, not a whole 30 Hz
+     * period. AFRO_PRESENT=mailbox for the A/B. */
     {
-        const char* all = getenv("AFRO_ADPF_ALL");
-        if (!(all && strcmp(all, "1") == 0)) set_default("PS3RECOMP_WORKER_QOS", "0");
+        const char* pm = getenv("AFRO_PRESENT");
+        if (!(pm && strcasecmp(pm, "mailbox") == 0)) set_default("PS3_VSYNC", "1");
     }
+    /* Busy-wait loops the lift marked (tools/spin_waits.txt) wait in WFE on
+     * the polled line after 50 us instead of spinning: the core idles until
+     * another core writes it. PPU_SPIN_WFE=0 spins as before. */
+    set_default("PPU_SPIN_WFE", "1");
     set_turbo(1);   /* a no-op unless AFRO_ADRENO_TURBO=1 */
+    afro_heat_start();
 #ifdef AFRO_PGO_GENERATE
     pgo_start(r);
 #endif

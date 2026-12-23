@@ -1,5 +1,7 @@
 package io.github.afrosamurairecomp;
 
+import android.app.GameManager;
+import android.app.GameState;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
@@ -59,34 +61,63 @@ public class AfroActivity extends SDLActivity {
         }
     }
 
-    /** For heat (docs/ANDROID.md, Heat): clocks the tablet can hold rather than
-     *  its peak, and optionally a frame-rate vote on SDL's surface.
+    /** For heat (port/afro_heat.cpp, docs/ANDROID.md "Heat"): clocks the tablet
+     *  can hold rather than its peak, and the hooks the native monitor drives.
      *  AFRO_SUSTAINED=0: no sustained performance mode (on by default: a steady
      *  30 needs clocks without the peak-then-throttle swing; a no-op where the
-     *  OEM does not implement it).
-     *  AFRO_FPS_VOTE=30: vote 30 Hz on the surface (API 31, only where seamless),
-     *  which lets the panel leave 120/144 Hz; off by default until a scene holds
-     *  its 30 (with MAILBOX below 30 it buys nothing). */
+     *  OEM does not implement it). */
+    private volatile float voteHz;
+    private volatile Surface surface;
+
     private void heatControls(Map<String, String> env) {
-        if (!"0".equals(env.get("AFRO_SUSTAINED")) && Build.VERSION.SDK_INT >= 24) {
+        if (!"0".equals(env.get("AFRO_SUSTAINED"))) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             boolean ok = pm != null && pm.isSustainedPerformanceModeSupported();
             if (ok) getWindow().setSustainedPerformanceMode(true);
             android.util.Log.i("AfroSamurai", "sustained performance mode " + (ok ? "on" : "not supported"));
         }
-        final float vote = number(env.get("AFRO_FPS_VOTE"), 0f, 0f, 240f);
-        if (vote > 0f && Build.VERSION.SDK_INT >= 31 && mSurface != null) {
+        if (mSurface != null) {
             mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(SurfaceHolder h) {}
-                @Override public void surfaceDestroyed(SurfaceHolder h) {}
+                @Override public void surfaceDestroyed(SurfaceHolder h) { surface = null; }
                 @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {
-                    Surface sf = h.getSurface();
-                    if (sf == null || !sf.isValid()) return;
-                    sf.setFrameRate(vote, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
-                    android.util.Log.i("AfroSamurai", "frame-rate vote " + vote + " Hz");
+                    surface = h.getSurface();
+                    applyVote();
                 }
             });
+        }
+    }
+
+    private void applyVote() {
+        Surface sf = surface;
+        if (sf == null || !sf.isValid()) return;
+        try {
+            sf.setFrameRate(voteHz, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                            Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+        } catch (RuntimeException e) {
+            android.util.Log.w("AfroSamurai", "setFrameRate: " + e);
+        }
+    }
+
+    /** From the native monitor (afro_heat.cpp): 30 while the game holds 30, 0
+     *  to clear the vote (AFRO_FPS_VOTE). The panel may then leave 120/144 Hz;
+     *  only where the switch is seamless. */
+    public void afroFrameRateVote(float hz) {
+        voteHz = hz;
+        applyVote();
+    }
+
+    /** From the native monitor: a load started (true) or gameplay resumed
+     *  (false). GameManager (API 33) passes it to the platform's game
+     *  performance profile. AFRO_GAME_STATE=0 stops the calls natively. */
+    public void afroGameState(boolean loading) {
+        if (Build.VERSION.SDK_INT < 33) return;
+        try {
+            GameManager gm = (GameManager) getSystemService(GAME_SERVICE);
+            if (gm != null)
+                gm.setGameState(new GameState(loading, GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE));
+        } catch (RuntimeException e) {
+            android.util.Log.w("AfroSamurai", "setGameState: " + e);
         }
     }
 

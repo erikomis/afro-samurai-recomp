@@ -68,12 +68,19 @@ for s in $steps; do
     lift)
         say "lift"
         # Jump-table case targets as extra function entries (tools/jumptables.txt).
+        # Guest busy-wait loops marked for the runtime (tools/spin_waits.txt,
+        # v0.20 lifter only): they nap or wait in WFE instead of holding a core.
+        spin=()
+        if [[ $AFRO_RECOMP == *-v20 ]]; then
+            sw=$(grep -v '^[[:space:]]*#' "$here/spin_waits.txt" 2>/dev/null | awk '{print $1}' | paste -sd, -)
+            [[ -n $sw ]] && spin=(--spin-wait "$sw")
+        fi
         "$PY" "$here/augment_functions.py" "$E" "$AFRO_ANALYSIS/EBOOT.functions.json" \
             "$here/jumptables.txt" "$AFRO_ANALYSIS/EBOOT.functions.aug.json"
         "$PY" "$PS3RECOMP_DIR/tools/ppu_lifter.py" "$E" "${jobs[@]}" --chunks "$CHUNKS" \
             --functions "$AFRO_ANALYSIS/EBOOT.functions.aug.json" \
             --hle-stubs "$AFRO_ANALYSIS/EBOOT.imports.json" \
-            --output "$AFRO_RECOMP" ;;
+            "${spin[@]}" --output "$AFRO_RECOMP" ;;
     spu)
         say "spu"
         "$PY" "$PS3RECOMP_DIR/tools/extract_spu_images.py" "$E" -o "$AFRO_ANALYSIS/spu"

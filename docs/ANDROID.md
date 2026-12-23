@@ -112,16 +112,23 @@ heat on every port; 100-105 C is not acceptable. From the shared report
 (/Users/Shared/r1android/research/reports/android-cpu-heat-ideas-2026-12-22.md),
 Afro's defaults differ from the other ports' from the first build:
 
-| | other ports | Afro | back to theirs |
+| | other ports | Afro | switch |
 |---|---|---|---|
 | Adreno turbo (GPU clock held) | on | off | `AFRO_ADRENO_TURBO=1` |
-| ADPF threads | every worker (up to 32) | main PPU + RSX FIFO | `AFRO_ADPF_ALL=1` |
-| ADPF target | 28 ms | 33.3 ms | `AFRO_ADPF_TARGET_MS=28` |
-| ADPF actual | wall time between presents | main PPU thread CPU time | `AFRO_ADPF_ACTUAL=wall` |
-| 1 us timer slack | whole process | the frame clock's thread | `AFRO_ADPF_ALL=1` (workers) |
+| critical ADPF session | every worker (up to 32) | main PPU + RSX FIFO | `AFRO_ADPF=0` (none) |
+| ADPF target | 28 ms | 33.3 ms, eased +10% when the 10 s thermal forecast reaches 0.85 | `AFRO_ADPF_TARGET_MS`, `AFRO_THERMAL=0`, `AFRO_THERMAL_EASE`, `AFRO_THERMAL_EASE_PCT` |
+| ADPF actual | wall time between presents | main PPU thread CPU time, through reportActualWorkDuration2 (API 35; GPU part 0, no timestamp queries yet) | `AFRO_ADPF_ACTUAL=wall`, `AFRO_ADPF_WD2=0` |
+| other workers (SPU, audio, I/O, compiles) | in the boosted session, 1 us slack | a second session with setPreferPowerEfficiency, default slack | `AFRO_ADPF_HELPERS=critical` (theirs) / `off` |
+| 1 us timer slack | whole process | the frame clock's thread | |
+| loads | nothing | notifyWorkloadSpike/Reset (API 36) and GameManager.setGameState (API 33) on a present gap over 300 ms | `AFRO_LOAD_HINTS=0`, `AFRO_GAME_STATE=0` |
+| present | MAILBOX | FIFO (`PS3_VSYNC=1`) | `AFRO_PRESENT=mailbox` |
+| frame-rate vote | none | 30 Hz while the game holds 30 (2 s at 29.5+), cleared under 27.5 | `AFRO_FPS_VOTE=0` / a fixed rate |
 | sustained performance mode | off | on where supported | `AFRO_SUSTAINED=0` |
 | Game Mode config | none | performance + battery declared, no OEM downscale/fps override | |
-| 30 Hz frame-rate vote | none | opt-in | `AFRO_FPS_VOTE=30` |
+| marked busy-wait loops | spin | WFE armed on the polled line after 50 us (`tools/spin_waits.txt`, none marked yet) | `PPU_SPIN_WFE=0`, `PPU_SPIN_NAP_US` |
+
+The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten
+wakeups a second) and AfroActivity (sustained mode, the vote, GameState).
 
 None of these are measured on Afro yet. Judge heat only after about 5 minutes
 of warm-up, in the same scene. Report fps average, worst 5 s, max temperature

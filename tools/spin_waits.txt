@@ -1,0 +1,8 @@
+# Guest busy-wait loops (v0.20 lift, tools/rebuild.sh lift): one per line,
+#   <back-edge address>[@rN]   <what it waits on, how it was found>
+# the address of the loop's conditional branch back to its top; @rN names the
+# GPR holding the guest address the loop polls, so ARM64 can arm WFE on it
+# (PPU_SPIN_WFE=1). The runtime pauses there (ppu_spin_pause_on) instead of
+# letting the loop hold a core at full clock. Found from a profile of the
+# frame plus Ghidra, as the inFAMOUS 1 (func_00287B60) and Heavenly Sword
+# (func_00CAE0E8) ports did. None marked yet.

@@ -199,7 +199,7 @@ if(ANDROID)
     # Sword port): the game is libmain.so, which SDLActivity loads after
     # libSDL2.so and enters through SDL_main. afro_android.cpp makes the
     # folders, the environment and the log that tools/run.sh makes on the Mac.
-    add_library(${PROJECT_NAME} SHARED ${AFRO_PORT_SOURCES} afro_android.cpp)
+    add_library(${PROJECT_NAME} SHARED ${AFRO_PORT_SOURCES} afro_android.cpp afro_heat.cpp)
     set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME main)
     target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
     # Android 15 devices may use 16 KB pages: every LOAD segment is aligned to
