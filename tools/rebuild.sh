@@ -80,7 +80,9 @@ for s in $steps; do
         "$PY" "$PS3RECOMP_DIR/tools/ppu_lifter.py" "$E" "${jobs[@]}" --chunks "$CHUNKS" \
             --functions "$AFRO_ANALYSIS/EBOOT.functions.aug.json" \
             --hle-stubs "$AFRO_ANALYSIS/EBOOT.imports.json" \
-            "${spin[@]}" --output "$AFRO_RECOMP" ;;
+            "${spin[@]}" --output "$AFRO_RECOMP"
+        # The port's hook calls (port/gameplay.cpp) into the fresh lift.
+        "$PY" "$here/apply_ppu_hooks.py" --dir "$AFRO_RECOMP" ;;
     spu)
         say "spu"
         "$PY" "$PS3RECOMP_DIR/tools/extract_spu_images.py" "$E" -o "$AFRO_ANALYSIS/spu"

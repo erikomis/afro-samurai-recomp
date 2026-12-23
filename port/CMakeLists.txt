@@ -188,6 +188,7 @@ set(AFRO_PORT_SOURCES
     main.cpp
     stubs.cpp
     memscan.cpp
+    gameplay.cpp
     glyphs.cpp
     ${PS3RECOMP_SCAFFOLD}
     ${HLE_NID_TABLE}

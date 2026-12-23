@@ -779,6 +779,7 @@ int main(int argc, char** argv)
     }
 
     ppu_recomp_register();   /* lifted function table -> address map */
+    { extern void afro_gameplay_register(void); afro_gameplay_register(); }   /* AFRO_DAMAGE_*: port/gameplay.cpp */
     ps3_load_prx_modules();  /* this game's lifted system PRX, if it has any */
     ppu_hle_init();          /* firmware import NID -> HLE handlers */
     ppu_sysprx_register();   /* boot-critical CRT */
