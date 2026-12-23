@@ -1,6 +1,9 @@
 #!/bin/zsh
 # Put the toolkit this port builds against in place: upstream ps3recomp
-# v0.19.0 (ae92407b) plus patches/ps3recomp-ae92407b-afro.patch.
+# v0.19.0 (ae92407b) plus patches/ps3recomp-ae92407b-afro.patch, or with
+# AFRO_TOOLKIT=v20 v0.20.0 (d81c393e) plus patches/ps3recomp-d81c393e-afro.patch
+# (Heavenly Sword's toolkit patch, which carries this port's earlier one, and
+# this port's later changes).
 #
 #   tools/setup_toolkit.sh            clone into $PS3RECOMP_DIR (../ps3recomp-afro)
 #   tools/setup_toolkit.sh --check    only say whether $PS3RECOMP_DIR matches the patch
@@ -13,8 +16,8 @@
 # says why. tools/export_toolkit_patch.sh turns a checkout back into the patch.
 set -eu
 here=${0:A:h}; source "$here/env.sh"
-BASE=ae92407b
-PATCH=$AFRO_ROOT/patches/ps3recomp-ae92407b-afro.patch
+BASE=$AFRO_TOOLKIT_BASE
+PATCH=$AFRO_TOOLKIT_PATCH
 URL=${PS3RECOMP_URL:-https://github.com/sp00nznet/ps3recomp.git}
 fail() { print -u2 -r -- "setup_toolkit: $*"; exit 1; }
 check=0
@@ -82,7 +85,7 @@ tmp=$PS3RECOMP_DIR.partial
 [[ ! -e $tmp ]] || fail "$tmp is left from an earlier run; remove it first"
 print -r -- "setup_toolkit: cloning $URL"
 git clone --quiet "$URL" "$tmp"
-git -C "$tmp" checkout --quiet -b afro/v0.19 "$BASE"
+git -C "$tmp" checkout --quiet -b "$AFRO_TOOLKIT_BRANCH" "$BASE"
 git -C "$tmp" apply --binary --whitespace=nowarn "$PATCH" || { print -u2 "setup_toolkit: the patch does not apply; left $tmp for a look"; exit 1; }
 mv "$tmp" "$PS3RECOMP_DIR"
 matches "$PS3RECOMP_DIR" || fail "$PS3RECOMP_DIR does not round-trip to the patch"

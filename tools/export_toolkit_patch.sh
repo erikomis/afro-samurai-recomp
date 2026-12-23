@@ -1,6 +1,7 @@
 #!/bin/zsh
-# Turn a toolkit checkout back into patches/ps3recomp-ae92407b-afro.patch: every
-# change from ae92407b in the working tree, new files included, as one binary
+# Turn a toolkit checkout back into patches/ps3recomp-<base>-afro.patch (base:
+# ae92407b, v0.19; d81c393e with AFRO_TOOLKIT=v20, tools/env.sh): every
+# change from the base in the working tree, new files included, as one binary
 # git diff. The checkout's own index is not touched.
 #
 #   tools/export_toolkit_patch.sh                write the patch from $PS3RECOMP_DIR
@@ -11,8 +12,8 @@
 # commit of this repository.
 set -eu
 here=${0:A:h}; source "$here/env.sh"
-BASE=ae92407b
-PATCH=$AFRO_ROOT/patches/ps3recomp-ae92407b-afro.patch
+BASE=$AFRO_TOOLKIT_BASE
+PATCH=$AFRO_TOOLKIT_PATCH
 fail() { print -u2 -r -- "export_toolkit_patch: $*"; exit 1; }
 out=1
 [[ ${1:-} == --stdout ]] && { out=0; shift; }

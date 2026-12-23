@@ -21,13 +21,19 @@
 #                  -v20 suffix so the v0.19 trees stay usable side by side
 export AFRO_ROOT=${AFRO_ROOT:-${0:A:h:h}}
 export AFRO_TITLE_ID=BLUS30264
+# AFRO_TOOLKIT_BASE/_PATCH/_BRANCH: the upstream commit, the patch that turns
+# it into this port's toolkit (tools/setup_toolkit.sh, export_toolkit_patch.sh)
+# and the branch name of a fresh checkout.
 if [[ ${AFRO_TOOLKIT:-} == v20 ]]; then
     export PS3RECOMP_DIR=${PS3RECOMP_DIR:-$AFRO_ROOT/../ps3recomp-afro20}
+    export AFRO_TOOLKIT_BASE=d81c393e AFRO_TOOLKIT_BRANCH=afro/v0.20
     _afro_sfx=-v20
 else
     export PS3RECOMP_DIR=${PS3RECOMP_DIR:-$AFRO_ROOT/../ps3recomp-afro}
+    export AFRO_TOOLKIT_BASE=ae92407b AFRO_TOOLKIT_BRANCH=afro/v0.19
     _afro_sfx=
 fi
+export AFRO_TOOLKIT_PATCH=$AFRO_ROOT/patches/ps3recomp-$AFRO_TOOLKIT_BASE-afro.patch
 export AFRO_GAME=${AFRO_GAME:-$AFRO_ROOT/game}
 export AFRO_EBOOT=${AFRO_EBOOT:-$AFRO_GAME/EBOOT.elf}
 export AFRO_EBOOT_BIN=${AFRO_EBOOT_BIN:-$AFRO_GAME/EBOOT.BIN}
