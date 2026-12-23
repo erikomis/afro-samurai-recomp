@@ -66,6 +66,7 @@ export interface Settings {
   cameraDistance: number;
   damageDealt: number;
   damageTaken: number;
+  skipCutscenes: boolean;
   buttonIcons: string;
   mods: string[];
   modsDump: boolean;
@@ -554,6 +555,7 @@ function bindSettings() {
   bindRange("camera-distance", "cameraDistance", (v) => `${v}%`);
   bindRange("damage-dealt", "damageDealt", (v) => `${v}%`);
   bindRange("damage-taken", "damageTaken", (v) => `${v}%`);
+  bindCheck("skip-cutscenes", "skipCutscenes");
   const lutSync = () => {
     $("lut-file").textContent = settings.lutPath ? tilde(settings.lutPath) : t("settings.lutNone");
   };
@@ -687,6 +689,7 @@ const DEFAULTS: Partial<Settings> = {
   cameraDistance: 100,
   damageDealt: 100,
   damageTaken: 100,
+  skipCutscenes: false,
   buttonIcons: "",
   mods: [],
   modsDump: false,

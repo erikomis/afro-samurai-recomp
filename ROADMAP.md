@@ -424,8 +424,25 @@ a port bug and a bug of the original game are different things.
   dialogue line (`EntDialog`: the subtitle jumps to the last one) but the
   camera sequence (`EntSequencer`) keeps its pace: control at 107 s with
   START, 108 without; START in the flashback does nothing. Dying in the
-  tutorial plays the Ninja Ninja scene again. So a skip has to send the
-  sequencer to its end. The game
+  tutorial plays the Ninja Ninja scene again. Skip done (2026-12-23):
+  `AFRO_SKIP_CUTSCENES=1` (Game > Assist in the launcher, "Skippable
+  cutscenes"). The game has its own skip: each cinematic entity's update,
+  once its shot has run 0.25 s, reads the pad and on START or a face
+  button (mask `0xF008`) ends the shot the way it ends when its time runs
+  out, but only if the shot's data says `skipable` (next to
+  `skipableInDevelopment` and `stopPlayerControl` in the attribute
+  tables), and few shots have it. The option sets that flag before each
+  update of the seven classes that check it (`EntCameraTarget`,
+  `EntCameraAnim`, `EntMoviePlayer`, `EntSimpleHierarchyPlayer`,
+  `EntPaneMoviePlayer` and the comic-panel players `EntSimplePanePlayer`,
+  `EntSimplePaneCameraAnim`, `EntSimplePaneSetCamera`), all reached through
+  their vtables, so no rebuild of the lift (`port/gameplay.cpp`). Measured
+  on New Game, Mac: the 45 s flashback (comic panels) goes at the first
+  button, the village scene after it too, and Afro is on the bridge with
+  control at 60 s instead of 108 s. A 300 s New Game with the option and
+  the buttons mashed played on as usual (the village fight, deaths and
+  restarts from the checkpoint, the save written at `combatintro`
+  `CP_start` as without it), no error in the log. The game
   already has a move list: a skills menu (class `SkillMenu`) with a video
   for each move (`skill_001`…), so the open part is the combo feedback.
 

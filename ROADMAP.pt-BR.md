@@ -446,8 +446,25 @@ bug do port e bug do jogo original são coisas diferentes.
   fala (`EntDialog`: a legenda pula para a última), mas a sequência de
   câmera (`EntSequencer`) segue no mesmo ritmo: controle em 107 s com
   START, 108 sem; no flashback o START não faz nada. Morrer no tutorial
-  repete a cena do Ninja Ninja. Então pular precisa levar o sequenciador
-  até o fim. O jogo já tem uma lista de golpes: um
+  repete a cena do Ninja Ninja. Pulo feito (23/12/2026):
+  `AFRO_SKIP_CUTSCENES=1` (Jogo > Assistência no launcher, "Pular cenas").
+  O jogo tem um pulo próprio: a atualização de cada entidade de cena,
+  depois de 0,25 s da tomada, lê o controle e com START ou um botão de ação
+  (máscara `0xF008`) encerra a tomada do jeito que ela termina quando o
+  tempo acaba, mas só se os dados da tomada disserem `skipable` (ao lado de
+  `skipableInDevelopment` e `stopPlayerControl` nas tabelas de atributos),
+  e poucas tomadas têm isso. A opção liga essa marca antes de cada
+  atualização das classes que a checam (`EntCameraTarget`,
+  `EntCameraAnim`, `EntMoviePlayer`, `EntSimpleHierarchyPlayer`,
+  `EntPaneMoviePlayer` e os players de painéis em quadrinhos
+  `EntSimplePanePlayer`, `EntSimplePaneCameraAnim`,
+  `EntSimplePaneSetCamera`), todas chamadas pela vtable, então sem refazer
+  o lift (`port/gameplay.cpp`). Medido no New Game, Mac: o flashback de
+  45 s (painéis) some no primeiro botão, a cena da vila depois dele também,
+  e o Afro está na ponte com controle em 60 s em vez de 108 s. Um New Game
+  de 300 s com a opção e os botões apertados seguiu normal (a luta na vila,
+  mortes e recomeço do checkpoint, o save gravado em `combatintro`
+  `CP_start` como sem ela), nenhum erro no log. O jogo já tem uma lista de golpes: um
   menu de habilidades (classe `SkillMenu`) com um vídeo para cada golpe
   (`skill_001`…), então o que falta é o feedback de combos.
 

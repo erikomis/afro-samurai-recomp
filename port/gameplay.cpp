@@ -9,6 +9,9 @@
  *                                and does nothing.
  *   AFRO_CAMERA_DISTANCE=<percent>  the chase camera's distance from Afro
  *                                (default 100; 50-250)
+ *   AFRO_SKIP_CUTSCENES=1        every cinematic shot skips with START or a
+ *                                face button (the game's own skip, which the
+ *                                shipped data enables only here and there)
  *
  * Where the numbers go (mapped 2026-12-08 and 2026-12-23, ROADMAP "Design do
  * jogo"):
@@ -108,6 +111,53 @@ void chase_camera_update_wrap(ppu_context* ctx)
     func_001999B8(ctx);
 }
 
+/* AFRO_SKIP_CUTSCENES. The game has its own skip: the update of each
+ * cinematic entity, once its shot has run 0.25 s, reads the pad
+ * (func_003EA180(0xFF)) and on START, X, O, square or triangle (mask 0xF008)
+ * ends the shot the way it ends when its time runs out, but only if the
+ * shot's data says "skipable" (an attribute next to skipableInDevelopment
+ * and stopPlayerControl in each class's attribute table). Few shots in the
+ * shipped data have it set. The wrappers set it before each update, so every
+ * shot of these classes can be skipped; nothing else changes, and what runs
+ * after a skip is the game's own end-of-shot path (mapped 2026-12-23):
+ *
+ *   class                    update (vtable slot 33)  flag
+ *   EntCameraTarget          func_00316DC8            byte (this+0xF0)->+0x95
+ *   EntCameraAnim            func_003184A0            byte (this+0xF0)->+0x95
+ *   EntMoviePlayer           func_00357380            byte (this+0x108)->+0x6E
+ *   EntSimpleHierarchyPlayer func_0036E390            byte (this+0x108)->+0x61
+ *   EntPaneMoviePlayer       func_00377070 (slot 38)  byte (this+0xDC)->+0x94
+ *   EntSimplePanePlayer, EntSimplePaneCameraAnim, EntSimplePaneSetCamera:
+ *     func_00369FA8 / 00369F70 / 00369F38 (this+0xF0 = the player component)
+ *     and the thunks 00369FA0 / 00369F68 / 00369F30 of their second base
+ *     (this-0xD4+0xF0); the component's +0x78 points at the flag itself
+ *     (mb_SimplePanePlayerData +0x6C). The pane players are the comic-panel
+ *     scenes, the prologue among them.
+ * Every one of these is reached only through ps3_indirect_call. */
+void set_flag(uint32_t ea)
+{
+    if (ea >= 0x10000u && ea < 0xC0000000u) vm_base[ea] = 1;
+}
+void set_flag_at(uint32_t self, uint32_t ptr_off, uint32_t flag_off)
+{
+    if (!self) return;
+    const uint32_t data = guest_u32(self + ptr_off);
+    if (data >= 0x10000u && data < 0xC0000000u) set_flag(data + flag_off);
+}
+void cam_target_wrap(ppu_context* c) { set_flag_at((uint32_t)c->gpr[3], 0xF0, 0x95); func_00316DC8(c); }
+void cam_anim_wrap(ppu_context* c)   { set_flag_at((uint32_t)c->gpr[3], 0xF0, 0x95); func_003184A0(c); }
+void movie_wrap(ppu_context* c)      { set_flag_at((uint32_t)c->gpr[3], 0x108, 0x6E); func_00357380(c); }
+void hier_wrap(ppu_context* c)       { set_flag_at((uint32_t)c->gpr[3], 0x108, 0x61); func_0036E390(c); }
+void pane_movie_wrap(ppu_context* c) { set_flag_at((uint32_t)c->gpr[3], 0xDC, 0x94); func_00377070(c); }
+/* comp = the pane player component; its +0x78 is the flag's address. */
+void pane_flag(uint32_t comp) { if (comp) set_flag(guest_u32(comp + 0x78)); }
+void pane_player_wrap(ppu_context* c)  { pane_flag((uint32_t)c->gpr[3] + 0xF0); func_00369FA8(c); }
+void pane_camanim_wrap(ppu_context* c) { pane_flag((uint32_t)c->gpr[3] + 0xF0); func_00369F70(c); }
+void pane_setcam_wrap(ppu_context* c)  { pane_flag((uint32_t)c->gpr[3] + 0xF0); func_00369F38(c); }
+void pane_player_thunk_wrap(ppu_context* c)  { pane_flag((uint32_t)c->gpr[3] + 0x1C); func_00369FA0(c); }
+void pane_camanim_thunk_wrap(ppu_context* c) { pane_flag((uint32_t)c->gpr[3] + 0x1C); func_00369F68(c); }
+void pane_setcam_thunk_wrap(ppu_context* c)  { pane_flag((uint32_t)c->gpr[3] + 0x1C); func_00369F30(c); }
+
 /* func_002249C0 with the damage of a hit on anyone but the player scaled. */
 void damage_dealt_wrap(ppu_context* ctx)
 {
@@ -140,6 +190,20 @@ void afro_gameplay_register(void)
         if (s_cam_scale > 2.5) s_cam_scale = 2.5;
         ppu_register_function(0x001999B8u, chase_camera_update_wrap);
         printf("[gameplay] chase camera distance %.0f%%\n", s_cam_scale * 100.0);
+    }
+    if (const char* e = getenv("AFRO_SKIP_CUTSCENES"); e && *e && strcmp(e, "0") != 0) {
+        ppu_register_function(0x00316DC8u, cam_target_wrap);
+        ppu_register_function(0x003184A0u, cam_anim_wrap);
+        ppu_register_function(0x00357380u, movie_wrap);
+        ppu_register_function(0x0036E390u, hier_wrap);
+        ppu_register_function(0x00377070u, pane_movie_wrap);
+        ppu_register_function(0x00369FA8u, pane_player_wrap);
+        ppu_register_function(0x00369F70u, pane_camanim_wrap);
+        ppu_register_function(0x00369F38u, pane_setcam_wrap);
+        ppu_register_function(0x00369FA0u, pane_player_thunk_wrap);
+        ppu_register_function(0x00369F68u, pane_camanim_thunk_wrap);
+        ppu_register_function(0x00369F30u, pane_setcam_thunk_wrap);
+        printf("[gameplay] cutscenes skippable (START or a face button, each shot)\n");
     }
     if (pct_env("AFRO_DAMAGE_TAKEN", &s_taken) && s_taken != 1.0) {
         s_taken_on = true;

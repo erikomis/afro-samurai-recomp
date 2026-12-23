@@ -173,6 +173,10 @@ pub struct Settings {
     /// AFRO_DAMAGE_TAKEN in percent (0-200): the others' hits on Afro; needs
     /// a build with the AddHealth hook. Passed only when it is not 100.
     pub damage_taken: u32,
+    /// AFRO_SKIP_CUTSCENES=1: every cinematic shot ends on START or a face
+    /// button (the game's own skip, which its data turns on only here and
+    /// there).
+    pub skip_cutscenes: bool,
     /// AFRO_BUTTON_ICONS: "" (auto, by the controller connected), playstation,
     /// xbox or keyboard.
     pub button_icons: String,
@@ -276,6 +280,7 @@ impl Default for Settings {
             camera_distance: 100,
             damage_dealt: 100,
             damage_taken: 100,
+            skip_cutscenes: false,
             button_icons: String::new(),
             mods: Vec::new(),
             mods_dump: false,
@@ -1298,6 +1303,9 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     if s.damage_taken != 100 {
         set("AFRO_DAMAGE_TAKEN", s.damage_taken.min(200).to_string());
     }
+    if s.skip_cutscenes {
+        set("AFRO_SKIP_CUTSCENES", "1".into());
+    }
     if !s.vsync {
         set("PS3_VSYNC", "0".into());
     }
@@ -1729,6 +1737,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "AFRO_CAMERA_DISTANCE", // the chase camera's distance
     "AFRO_DAMAGE_DEALT",    // Afro's hits on the others
     "AFRO_DAMAGE_TAKEN_HOOK", // the others' hits on Afro (a lift with the hook)
+    "AFRO_SKIP_CUTSCENES",  // every cinematic shot skippable
     "AFRO_BUTTON_ICONS",    // button prompts that follow the controller
     "PS3_MODS_DIR",         // texture packs and the texture dump
     "PS3RECOMP_MSL_CACHE",  // the shader translation cache
@@ -3413,6 +3422,10 @@ mod tests {
         st.camera_distance = 100;
         st.damage_dealt = 100;
         st.damage_taken = 100;
+        assert!(!env(&st).contains_key("AFRO_SKIP_CUTSCENES"));
+        st.skip_cutscenes = true;
+        assert_eq!(env(&st)["AFRO_SKIP_CUTSCENES"], "1");
+        st.skip_cutscenes = false;
         st.button_icons = "xbox".into();
         assert_eq!(env(&st)["AFRO_BUTTON_ICONS"], "xbox");
         st.button_icons = "nintendo".into();
