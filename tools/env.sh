@@ -64,9 +64,11 @@ unset _afro_sfx
 # /Users/Shared only when this holds: what is found there ends up in the APK
 # or runs on this Mac.
 afro_own_path() {
-    local p=${1:A} owner perm me=$(id -un)
+    local p=${1:a} owner perm me=$(id -un)
     [ -e "$p" ] || return 1
+    [ "$p" = "${1:A}" ] || return 1   # no symlink anywhere: the path checked is the path used
     while [ -n "$p" ] && [ "$p" != / ]; do
+        [ -L "$p" ] && return 1
         owner=$(stat -f %Su "$p" 2>/dev/null) && perm=$(stat -f %Lp "$p" 2>/dev/null) || return 1
         [ "$owner" = "$me" ] && (( (8#$perm & 8#022) == 0 )) || return 1
         p=${p:h}
