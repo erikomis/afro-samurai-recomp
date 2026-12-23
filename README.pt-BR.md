@@ -515,8 +515,8 @@ Um ponto mais adiante do jogo: `tools/install_savedata.py <pasta do save>
 <pasta de teste>/dev_hdd0/home/00000001/savedata` instala um save feito num
 PS3 (decifra o `AFRO_0.SAV` com as chaves de
 `~/Library/Application Support/afro-samurai-recomp/keys/savedata_keys.txt`,
-nunca neste repositório), e `--level <nome>` aponta uma cópia para outra fase
-(experimental). Rode com `PS3_GAMEDATA_ROOT=<pasta de teste>
+nunca neste repositório), e `--level <nome>` aponta uma cópia para outra fase.
+Rode com `PS3_GAMEDATA_ROOT=<pasta de teste>
 PS3_HDD0_ROOT=<pasta de teste>/dev_hdd0`.
 
 Iniciar o jogo pelo depurador não funciona direito; anexar o `lldb` ao

@@ -24,11 +24,14 @@ for the two levels split in parts, folder/part (okiku/level_okiku1,
 okiku/level_okiku2, school/level_school1 .. school/level_school3), with
 --checkpoint (default 0) and --checkpoint-name (the name at 0x1C9, default
 empty, as in the owner's working save). The check value at 0xB1C is written
-again (save_crc), or the game calls the save damaged. Experimental: no level but corrupt_lord (checkpoint
-20, the owner's save) and afrodroid_b (880, the Apollo save) has a known
-checkpoint id, the path the game writes for a part is a guess
-(ps3/levels/okiku/level_okiku1/level_okiku1.ntg), and the rest of the save
-(progress, items) stays that of SRC.
+again (save_crc), or the game calls the save damaged. Checked on the Mac
+(2026-12-23): the Apollo save moved to each of the 14 levels at checkpoint 0
+with an empty name loads, the parts included; nine start in play
+(afrodroid, corrupt_lord_b, eastpass, empty_seven, empty_seven_b, kumagate,
+school/level_school2 and 3, ninja_ninja) and five are still in their opening
+scene at 90 s (combatintro, justicearena, okiku/level_okiku1 and 2,
+school/level_school1). The rest of the save (progress, items) stays that of
+SRC.
 
 FILE (default ~/Library/Application Support/afro-samurai-recomp/keys/
 savedata_keys.txt), key=value lines, mode 600, never in this repository:

@@ -498,7 +498,7 @@ tree>/dev_hdd0/home/00000001/savedata` installs a save made on a PS3 (it
 decrypts `AFRO_0.SAV` with the keys in
 `~/Library/Application Support/afro-samurai-recomp/keys/savedata_keys.txt`,
 never in this repository), and `--level <name>` points a copy at another
-level (experimental). Run it with `PS3_GAMEDATA_ROOT=<test tree>
+level. Run it with `PS3_GAMEDATA_ROOT=<test tree>
 PS3_HDD0_ROOT=<test tree>/dev_hdd0`.
 
 A debugger does not launch the game cleanly; attaching `lldb` to the
