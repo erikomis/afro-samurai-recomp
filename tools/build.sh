@@ -24,7 +24,7 @@
 export PATH=/opt/homebrew/bin:$PATH
 here=${0:A:h}; source "$here/env.sh"
 LOCK=$AFRO_ROOT/cache/build.lock
-MIN_DISK_GB=4 MIN_MEM_PCT=15 MAX_CHUNKS=6
+MIN_DISK_GB=${MIN_DISK_GB:-4} MIN_MEM_PCT=15 MAX_CHUNKS=6
 JOBS=${BUILD_JOBS:-2} OWNER=${BUILD_OWNER:-$USER}
 EXE=AfroSamuraiRecomp
 
