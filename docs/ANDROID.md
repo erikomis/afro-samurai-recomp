@@ -117,7 +117,7 @@ Afro's defaults differ from the other ports' from the first build:
 | Adreno turbo (GPU clock held) | on | off | `AFRO_ADRENO_TURBO=1` |
 | critical ADPF session | every worker (up to 32) | main PPU + RSX FIFO | `AFRO_ADPF=0` (none) |
 | ADPF target | 28 ms | 33.3 ms, eased +10% when the 10 s thermal forecast reaches 0.85 | `AFRO_ADPF_TARGET_MS`, `AFRO_THERMAL=0`, `AFRO_THERMAL_EASE`, `AFRO_THERMAL_EASE_PCT` |
-| ADPF actual | wall time between presents | main PPU thread CPU time, through reportActualWorkDuration2 (API 35; GPU part 0, no timestamp queries yet) | `AFRO_ADPF_ACTUAL=wall`, `AFRO_ADPF_WD2=0` |
+| ADPF actual | wall time between presents | CPU time of the busier frame thread (main PPU or RSX FIFO, as inF1), through reportActualWorkDuration2 (API 35, GPU part from Vulkan timestamps) | `AFRO_ADPF_ACTUAL=wall` / `main`, `AFRO_ADPF_WD2=0` |
 | other workers (SPU, audio, I/O, compiles) | in the boosted session, 1 us slack | a second session with setPreferPowerEfficiency, default slack | `AFRO_ADPF_HELPERS=critical` (theirs) / `off` |
 | 1 us timer slack | whole process | the frame clock's thread | |
 | loads | nothing | notifyWorkloadSpike/Reset (API 36) and GameManager.setGameState (API 33) on a present gap over 300 ms | `AFRO_LOAD_HINTS=0`, `AFRO_GAME_STATE=0` |

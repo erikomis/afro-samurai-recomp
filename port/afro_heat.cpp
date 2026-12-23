@@ -18,9 +18,10 @@
  *   AFRO_ADPF_TARGET_MS     the critical session's target (main.cpp), 33.3:
  *                           the real 30 fps period, not 85% of it.
  *   AFRO_ADPF_ACTUAL=wall   report the wall time between presents (the other
- *                           ports' way) instead of the main PPU thread's CPU
- *                           time over the frame, which keeps waits from
- *                           reading as work.
+ *                           ports' way) instead of the CPU time over the
+ *                           frame of the busier critical thread (main PPU
+ *                           or RSX FIFO), which keeps waits from reading as
+ *                           work; =main: the main PPU thread's alone.
  *   AFRO_ADPF_WD2=0         plain reportActualWorkDuration instead of
  *                           reportActualWorkDuration2 (API 35: start, total,
  *                           CPU and GPU parts; the GPU part from the Vulkan
@@ -190,9 +191,9 @@ int64_t s_rate_ns, s_last_report_ns, s_pending_max_ns;
 enum { HELP_EFFICIENT, HELP_CRITICAL, HELP_OFF } s_help_mode = HELP_EFFICIENT;
 bool s_help_mode_read;
 /* The main PPU thread's CPU clock, and its reading at the last frame. */
-clockid_t s_main_clock;
-bool s_main_clock_ok, s_actual_wall, s_wd2 = true;
-int64_t s_main_cpu_prev, s_frame_start_ns;
+clockid_t s_main_clock, s_rsx_clock;
+bool s_main_clock_ok, s_rsx_clock_ok, s_actual_wall, s_actual_main, s_wd2 = true;
+int64_t s_main_cpu_prev, s_rsx_cpu_prev, s_frame_start_ns;
 /* The thermal ease factor on the critical target (1.0: none). */
 double s_ease = 1.0;
 WorkDur* s_wd;
@@ -240,6 +241,7 @@ void init_locked()
     s_tried = true;
     read_help_mode();
     s_actual_wall = env_is("AFRO_ADPF_ACTUAL", "wall");
+    s_actual_main = env_is("AFRO_ADPF_ACTUAL", "main");
     s_wd2 = !env_off("AFRO_ADPF_WD2");
     if (env_off("AFRO_ADPF")) { fprintf(stderr, "[adpf] off (AFRO_ADPF)\n"); return; }
     void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
@@ -277,7 +279,8 @@ void init_locked()
     if (s_wd2) s_wd = s_api.wdCreate();
     if (!s_wd) s_wd2 = false;
     fprintf(stderr, "[adpf] actual = %s, report%s, helpers %s, load hints %s\n",
-            s_actual_wall || !s_main_clock_ok ? "wall time between presents" : "main PPU thread CPU time",
+            s_actual_wall || !s_main_clock_ok ? "wall time between presents"
+            : s_actual_main ? "main PPU thread CPU time" : "busier of main PPU / RSX FIFO CPU time",
             s_wd2 ? (rsx_vk_gpu_frame_ns ? "ActualWorkDuration2 (cpu, gpu from timestamps)"
                                          : "ActualWorkDuration2 (cpu, gpu 0)") : "ActualWorkDuration",
             s_help_mode == HELP_EFFICIENT ? (s_api.setPreferPowerEfficiency ? "power-efficient session"
@@ -756,14 +759,24 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
     if (!s_tried) init_locked();
     if (!s_mgr) return;
 
+    /* The CPU time of the critical threads over the frame: the busier of
+     * the main PPU and the RSX FIFO thread (inFAMOUS 1's busiest-thread
+     * actual: the steadiest runs there, the prime core settling at 1.5-2.3
+     * GHz). The main thread alone under-reports a frame the RSX thread
+     * bounds, and the governor then lowers clocks the frame needs. */
     int64_t cpu_ns = 0;
-    if (s_main_clock_ok) {
+    auto delta = [](clockid_t c, int64_t& prev) -> int64_t {
         timespec ts;
-        if (clock_gettime(s_main_clock, &ts) == 0) {
-            const int64_t cpu = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
-            cpu_ns = s_main_cpu_prev ? cpu - s_main_cpu_prev : 0;
-            s_main_cpu_prev = cpu;
-        }
+        if (clock_gettime(c, &ts) != 0) return 0;
+        const int64_t cpu = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+        const int64_t d = prev ? cpu - prev : 0;
+        prev = cpu;
+        return d;
+    };
+    if (s_main_clock_ok) cpu_ns = delta(s_main_clock, s_main_cpu_prev);
+    if (s_rsx_clock_ok && !s_actual_main) {
+        const int64_t r = delta(s_rsx_clock, s_rsx_cpu_prev);
+        if (r > cpu_ns) cpu_ns = r;
     }
     const int64_t start = s_frame_start_ns;
     s_frame_start_ns = now;
@@ -854,5 +867,6 @@ extern "C" void afro_android_rsx_thread(void)
     pl_note(PK_RSX);
     std::lock_guard<std::mutex> lk(s_mu);
     s_rsx_tid = (int32_t)syscall(SYS_gettid);
+    s_rsx_clock_ok = pthread_getcpuclockid(pthread_self(), &s_rsx_clock) == 0;
     add(s_crit, s_rsx_tid);
 }
