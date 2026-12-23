@@ -40,7 +40,15 @@ samp_at=${PROBE_SAMPLE%%:*} samp_for=${PROBE_SAMPLE##*:}
 while kill -0 $pid 2>/dev/null && (( t < secs )); do
     sleep 1; (( t++ ))
     if (( t == samp_at )); then
-        game=$(pgrep -P $pid | head -1)
+        # The game binary among caffeinate's descendants (run.sh and env sit
+        # in between; the first child can be a shell, not the game).
+        game= kids=$pid
+        while [ -n "$kids" ] && [ -z "$game" ]; do
+            for k in ${=kids}; do
+                c=$(ps -o comm= -p $k 2>/dev/null); [ "${c:t}" = AfroSamuraiRecomp ] && { game=$k; break; }
+            done
+            kids=$(for k in ${=kids}; do pgrep -P $k; done)
+        done
         [ -n "$game" ] && { sample $game $samp_for -mayDie -file "$out/$label.sample.txt" >/dev/null 2>&1 &
                             echo "probe: sampling pid $game for ${samp_for}s at ${t}s"; }
     fi

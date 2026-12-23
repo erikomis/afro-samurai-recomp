@@ -56,14 +56,37 @@
  *                           afro_android.cpp): Qualcomm calls MAILBOX a heat
  *                           cost for no benefit when the game holds its rate.
  *
- * Core pinning is not used: it measured worse on this SoC in the Resistance 2
- * port (8.5 against 12.5 fps).
+ * Thread placement (CPU affinity), off by default. The evidence on this SoC
+ * is split: Resistance 2 measured worse pinned (8.5 against 12.5 fps), Heavenly
+ * Sword neutral, inFAMOUS 1 better (17 to 20-21 fps with its SPU and RSX
+ * threads off the prime and slow cores) and inFAMOUS 2 adopted RSX on prime,
+ * SPU and main on noslow. So it is an A/B, after inFAMOUS 2's patch
+ * (/Users/Shared/r1android/inf2_work/threads), on Afro's own thread hooks:
+ *   AFRO_THREAD_PLACE=1     inFAMOUS 1's layout: main on fast, every other
+ *                           thread off the prime core, audio on the slow ones
+ *   AFRO_MAIN_CPUS=<set>    the main PPU thread (default with placement: fast)
+ *   AFRO_RSX_CPUS=<set>     the RSX FIFO thread (frame clock)
+ *   AFRO_WORKER_CPUS=<set>  the toolkit's workers (SPU threads first of all:
+ *                           every thread through host_worker_qos.h)
+ *   AFRO_REST_CPUS=<set>    everything else (default: all but prime)
+ *   AFRO_THREAD_PLACE=0     off, whatever else is set
+ * Any *_CPUS knob turns it on; RSX and workers follow REST unless set; any
+ * thread with "audio" in its name goes to the slow cores. <set>: prime, fast
+ * (all but the slow cores), noslow (neither), slow, all, or "2-6", "0,1,7".
+ * Cores are told apart by cpuinfo_max_freq. The monitor re-applies every 2 s.
+ *   AFRO_SCHEDSTAT=1        every 10 s, per busy thread: the share of the
+ *                           period it ran and the share it sat runnable with
+ *                           no core (/proc/self/task/<tid>/schedstat), and
+ *                           its last core; works with placement off.
  */
 #include <SDL2/SDL.h>
+#include <dirent.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -345,12 +368,255 @@ ThermalApi s_th;
 ThermalMgr* s_thm;
 
 /* ---------------------------------------------------------------------------
+ * Thread placement and schedstat (see the top of the file).
+ * -----------------------------------------------------------------------*/
+enum PlaceKind : uint8_t { PK_NONE, PK_MAIN, PK_RSX, PK_WORKER };
+const char* const kKindName[] = { "rest", "ppu main", "rsx fifo", "worker" };
+constexpr int kPlMaxCpus = 64, kPlMaxThreads = 256;
+struct PlThread { int tid; PlaceKind kind; };
+
+bool s_pl_on, s_pl_read, s_schedstat;
+int s_pl_ncpu;
+long s_pl_freq[kPlMaxCpus], s_pl_hi, s_pl_lo;
+cpu_set_t s_pl_main, s_pl_rsx, s_pl_worker, s_pl_rest, s_pl_slow;
+std::mutex s_pl_mu;
+PlThread s_pl_threads[kPlMaxThreads];
+int s_pl_n;
+
+int gettid_() { return (int)syscall(SYS_gettid); }
+
+const char* pl_str(const cpu_set_t* set, char* buf, size_t cap)
+{
+    size_t p = 0;
+    buf[0] = 0;
+    for (int i = 0; i < s_pl_ncpu; i++) {
+        if (!CPU_ISSET(i, set)) continue;
+        int j = i;
+        while (j + 1 < s_pl_ncpu && CPU_ISSET(j + 1, set)) j++;
+        const int w = snprintf(buf + p, cap - p, j > i ? "%s%d-%d" : "%s%d", p ? "," : "", i, j);
+        if (w < 0 || (size_t)w >= cap - p) break;
+        p += (size_t)w;
+        i = j;
+    }
+    if (!p) snprintf(buf, cap, "none");
+    return buf;
+}
+
+/* A <set> knob into `out`; false (out untouched) when unset or no core. */
+bool pl_parse(const char* knob, cpu_set_t* out)
+{
+    const char* e = getenv(knob);
+    if (!e || !*e) return false;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    const bool all = !strcmp(e, "all"), prime = !strcmp(e, "prime"), fast = !strcmp(e, "fast"),
+               noslow = !strcmp(e, "noslow"), slow = !strcmp(e, "slow");
+    if (all || prime || fast || noslow || slow) {
+        for (int i = 0; i < s_pl_ncpu; i++) {
+            const bool is_p = s_pl_freq[i] == s_pl_hi, is_s = s_pl_freq[i] == s_pl_lo;
+            if (all || (prime && is_p) || (fast && !is_s) || (noslow && !is_p && !is_s) || (slow && is_s))
+                CPU_SET(i, &set);
+        }
+    } else {
+        for (const char* q = e; *q;) {
+            char* end;
+            const long a = strtol(q, &end, 10);
+            if (end == q) { CPU_ZERO(&set); break; }
+            long b = a;
+            if (*end == '-') { const char* r = end + 1; b = strtol(r, &end, 10); if (end == r) { CPU_ZERO(&set); break; } }
+            for (long c = a; c <= b; c++) if (c >= 0 && c < s_pl_ncpu) CPU_SET((int)c, &set);
+            if (*end == ',') end++;
+            else if (*end) { CPU_ZERO(&set); break; }
+            q = end;
+        }
+    }
+    if (CPU_COUNT(&set) == 0) {
+        fprintf(stderr, "[heat] placement: %s=%s not understood, ignored\n", knob, e);
+        return false;
+    }
+    *out = set;
+    return true;
+}
+
+/* Reads the knobs once, on the first hook (before the game's threads run). */
+void pl_init()
+{
+    std::lock_guard<std::mutex> lk(s_pl_mu);
+    if (s_pl_read) return;
+    s_pl_read = true;
+    s_schedstat = env_is("AFRO_SCHEDSTAT", "1");
+    const bool any = env_is("AFRO_THREAD_PLACE", "1") || getenv("AFRO_MAIN_CPUS") || getenv("AFRO_RSX_CPUS") ||
+                     getenv("AFRO_WORKER_CPUS") || getenv("AFRO_REST_CPUS");
+    if (!any || env_off("AFRO_THREAD_PLACE")) { fprintf(stderr, "[heat] placement: off\n"); return; }
+    s_pl_ncpu = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (s_pl_ncpu > kPlMaxCpus) s_pl_ncpu = kPlMaxCpus;
+    s_pl_hi = 0; s_pl_lo = 0;
+    for (int i = 0; i < s_pl_ncpu; i++) {
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE* f = fopen(path, "r");
+        long v = 0;
+        if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
+        s_pl_freq[i] = v;
+        if (v > s_pl_hi) s_pl_hi = v;
+        if (v && (!s_pl_lo || v < s_pl_lo)) s_pl_lo = v;
+    }
+    if (s_pl_ncpu < 3 || !s_pl_hi || s_pl_hi == s_pl_lo) {
+        fprintf(stderr, "[heat] placement: not on this device (%d cores)\n", s_pl_ncpu);
+        return;
+    }
+    CPU_ZERO(&s_pl_slow);
+    CPU_ZERO(&s_pl_rest);
+    cpu_set_t fast;
+    CPU_ZERO(&fast);
+    for (int i = 0; i < s_pl_ncpu; i++) {
+        if (s_pl_freq[i] == s_pl_lo) CPU_SET(i, &s_pl_slow); else CPU_SET(i, &fast);
+        if (s_pl_freq[i] != s_pl_hi) CPU_SET(i, &s_pl_rest);
+    }
+    pl_parse("AFRO_REST_CPUS", &s_pl_rest);
+    s_pl_main = fast;
+    pl_parse("AFRO_MAIN_CPUS", &s_pl_main);
+    s_pl_rsx = s_pl_rest;
+    pl_parse("AFRO_RSX_CPUS", &s_pl_rsx);
+    s_pl_worker = s_pl_rest;
+    pl_parse("AFRO_WORKER_CPUS", &s_pl_worker);
+    s_pl_on = true;
+    char a[64], b[64], c[64], d[64], e[64];
+    fprintf(stderr, "[heat] placement: on, %d cores, prime %.0f MHz, slow %.0f MHz | main=%s rsx=%s workers=%s rest=%s audio=%s\n",
+            s_pl_ncpu, s_pl_hi / 1e3, s_pl_lo / 1e3, pl_str(&s_pl_main, a, sizeof a), pl_str(&s_pl_rsx, b, sizeof b),
+            pl_str(&s_pl_worker, c, sizeof c), pl_str(&s_pl_rest, d, sizeof d), pl_str(&s_pl_slow, e, sizeof e));
+}
+
+const cpu_set_t* pl_set(PlaceKind k, const char* comm)
+{
+    switch (k) {
+    case PK_MAIN:   return &s_pl_main;
+    case PK_RSX:    return &s_pl_rsx;
+    case PK_WORKER: return &s_pl_worker;
+    default:        return comm && (strstr(comm, "audio") || strstr(comm, "Audio")) ? &s_pl_slow : &s_pl_rest;
+    }
+}
+
+/* A known thread, on itself (the hooks). */
+void pl_note(PlaceKind k)
+{
+    pl_init();
+    if (!s_pl_on) return;
+    const int tid = gettid_();
+    {
+        std::lock_guard<std::mutex> lk(s_pl_mu);
+        int i = 0;
+        while (i < s_pl_n && s_pl_threads[i].tid != tid) i++;
+        if (i == s_pl_n) {
+            if (s_pl_n >= kPlMaxThreads) {   /* drop the threads that ended */
+                int keep = 0;
+                for (int j = 0; j < s_pl_n; j++)
+                    if (syscall(SYS_tgkill, getpid(), (pid_t)s_pl_threads[j].tid, 0) == 0) s_pl_threads[keep++] = s_pl_threads[j];
+                s_pl_n = keep;
+            }
+            if (s_pl_n >= kPlMaxThreads) return;
+            i = s_pl_n++;
+        } else if (s_pl_threads[i].kind == PK_MAIN || s_pl_threads[i].kind == PK_RSX) {
+            return;   /* the main and RSX threads also pass the worker hook */
+        }
+        s_pl_threads[i] = PlThread{ tid, k };
+    }
+    char b[64];
+    if (sched_setaffinity(tid, sizeof(cpu_set_t), pl_set(k, nullptr)) == 0)
+        fprintf(stderr, "[heat] placement: %d '%s' -> cpu %s\n", tid, kKindName[k], pl_str(pl_set(k, nullptr), b, sizeof b));
+    else
+        fprintf(stderr, "[heat] placement: %d '%s' refused (errno %d)\n", tid, kKindName[k], errno);
+}
+
+bool read_small(const char* path, char* buf, size_t cap)
+{
+    buf[0] = 0;
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    const size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return n > 0;
+}
+
+/* Every 2 s from the monitor: each thread of the process to its set (a known
+ * thread's mask can be reset by a cgroup move; new threads go to REST). */
+void pl_sweep()
+{
+    if (!s_pl_on) return;
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return;
+    while (dirent* e = readdir(d)) {
+        const int tid = atoi(e->d_name);
+        if (tid <= 0) continue;
+        PlaceKind k = PK_NONE;
+        {
+            std::lock_guard<std::mutex> lk(s_pl_mu);
+            for (int i = 0; i < s_pl_n; i++) if (s_pl_threads[i].tid == tid) { k = s_pl_threads[i].kind; break; }
+        }
+        char path[64], comm[32];
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        read_small(path, comm, sizeof comm);
+        const cpu_set_t* want = pl_set(k, comm);
+        cpu_set_t have;
+        if (sched_getaffinity(tid, sizeof have, &have) == 0 && CPU_EQUAL(&have, want)) continue;
+        sched_setaffinity(tid, sizeof(cpu_set_t), want);
+    }
+    closedir(d);
+}
+
+/* AFRO_SCHEDSTAT=1, every 10 s: threads that ran over 2% of the period. */
+void schedstat_report(double period_s)
+{
+    struct Prev { int tid; unsigned long long run, wait; };
+    static Prev prev[512];
+    static int nprev;
+    static bool first = true;
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return;
+    Prev cur[512];
+    int ncur = 0;
+    while (dirent* e = readdir(d)) {
+        const int tid = atoi(e->d_name);
+        if (tid <= 0 || ncur >= 512) continue;
+        char path[64], buf[1024], comm[32];
+        unsigned long long run = 0, wait = 0;
+        snprintf(path, sizeof path, "/proc/self/task/%d/schedstat", tid);
+        if (!read_small(path, buf, sizeof buf) || sscanf(buf, "%llu %llu", &run, &wait) != 2) continue;
+        cur[ncur++] = Prev{ tid, run, wait };
+        if (first) continue;
+        unsigned long long run0 = 0, wait0 = 0;
+        bool found = false;
+        for (int i = 0; i < nprev; i++) if (prev[i].tid == tid) { run0 = prev[i].run; wait0 = prev[i].wait; found = true; break; }
+        if (!found) continue;
+        const double runp = (run - run0) / (period_s * 1e7), waitp = (wait - wait0) / (period_s * 1e7);
+        if (runp < 2.0) continue;
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        read_small(path, comm, sizeof comm);
+        if (char* nl = strchr(comm, '\n')) *nl = 0;
+        int cpu = -1;
+        snprintf(path, sizeof path, "/proc/self/task/%d/stat", tid);
+        if (read_small(path, buf, sizeof buf)) {   /* field 39, after the ")" of comm */
+            const char* q = strrchr(buf, ')');
+            for (int f = 2; q && f < 39; f++) q = strchr(q + 1, ' ');
+            if (q) cpu = atoi(q + 1);
+        }
+        fprintf(stderr, "[sched] %5d %-16s run %5.1f%%  runnable-waiting %5.1f%%  cpu %d\n", tid, comm, runp, waitp, cpu);
+    }
+    closedir(d);
+    memcpy(prev, cur, sizeof(Prev) * (size_t)ncur);
+    nprev = ncur;
+    first = false;
+}
+
+/* ---------------------------------------------------------------------------
  * The monitor: loads, the frame-rate vote, thermal headroom. Ten wakeups a
  * second with the default timer slack; it does no work between them.
  * -----------------------------------------------------------------------*/
 void* monitor(void*)
 {
     prctl(PR_SET_NAME, "afro heat", 0, 0, 0);
+    pl_init();
     const bool load_hints = !env_off("AFRO_LOAD_HINTS");
     const bool gstate = !env_off("AFRO_GAME_STATE");
     const bool thermal = !env_off("AFRO_THERMAL");
@@ -409,6 +675,8 @@ void* monitor(void*)
         }
 
         if (++tick % 10) continue;   /* once a second from here */
+        if (tick % 20 == 0) pl_sweep();
+        if (s_schedstat && tick % 100 == 0) schedstat_report(10.0);
         const uint32_t p = s_presents.load();
         const double fps = (p - prev_presents) * 1e9 / (double)(now - prev_t);
         prev_presents = p; prev_t = now;
@@ -458,6 +726,7 @@ extern "C" void afro_heat_set_turbo(int enable)
 extern "C" void ps3_android_adpf_register_thread(int32_t tid)
 {
     if (tid <= 0) return;
+    if (tid == (int32_t)syscall(SYS_gettid)) pl_note(PK_WORKER);
     std::lock_guard<std::mutex> lk(s_mu);
     read_help_mode();
     if (s_down) return;
@@ -563,15 +832,14 @@ extern "C" void afro_heat_start(void)
 
 /* ---------------------------------------------------------------------------
  * Thread names and the critical session's members (main.cpp calls these).
- * Heavenly Sword also moved threads between the core clusters (a placer loop
- * over /proc/self/task); left out: it was neutral for HS's frame rate, and
- * what it did for audio was tied to HS's FMOD thread names.
+ * Placement (AFRO_*_CPUS) hooks in here too; see the top of the file.
  * -----------------------------------------------------------------------*/
 /* The guest's main PPU thread: the frame's critical path. Named for profiles,
  * in the critical session, and its CPU clock is the session's actual. */
 extern "C" void afro_android_main_thread(void)
 {
     prctl(PR_SET_NAME, "ppu main", 0, 0, 0);
+    pl_note(PK_MAIN);
     std::lock_guard<std::mutex> lk(s_mu);
     s_main_clock_ok = pthread_getcpuclockid(pthread_self(), &s_main_clock) == 0;
     add(s_crit, (int32_t)syscall(SYS_gettid));
@@ -583,6 +851,7 @@ extern "C" void afro_android_rsx_thread(void)
 {
     prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
     prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+    pl_note(PK_RSX);
     std::lock_guard<std::mutex> lk(s_mu);
     s_rsx_tid = (int32_t)syscall(SYS_gettid);
     add(s_crit, s_rsx_tid);

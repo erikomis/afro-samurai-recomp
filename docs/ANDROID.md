@@ -133,6 +133,9 @@ Afro's defaults differ from the other ports' from the first build:
 | descriptor cache on a texture destroy | whole cache emptied (and, async, a wait on every batch) | only the sets naming that view (`VK_DC_EVICT=1`, from inF2/R1) | `VK_DC_EVICT=0` |
 | async batch submits | on the RSX thread | | `VK_SUBMIT_THREAD=1` for the A/B (inF2: RSX busy 92% -> 78%, +0 fps) |
 | marked busy-wait loops | spin | WFE armed on the polled line after 50 us (`tools/spin_waits.txt`, none marked yet) | `PPU_SPIN_WFE=0`, `PPU_SPIN_NAP_US` |
+| Vulkan sub-buffers (one command buffer per 32 draws on Adreno) | on | on (toolkit default) | `VK_SUB_BATCH_MAX=0` for the A/B (inF2 alone: 11 -> 13.35 fps; it was the pacer there). Watch for white silhouettes: R1 needed the sub-buffers on its 2560x720 target |
+| thread placement (CPU affinity) | inF2: RSX on prime, SPU and main on noslow | off (R2 measured worse pinned, HS neutral, inF1 +20%) | `AFRO_THREAD_PLACE=1`, `AFRO_MAIN_CPUS`, `AFRO_RSX_CPUS`, `AFRO_WORKER_CPUS`, `AFRO_REST_CPUS` (`prime`, `fast`, `noslow`, `slow`, `all`, `2-6`) |
+| scheduler report | | off | `AFRO_SCHEDSTAT=1`: every 10 s, run % and runnable-waiting % per busy thread; tells "short of a core" from "blocked" |
 
 The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten
 wakeups a second) and AfroActivity (sustained mode, the vote, GameState).
@@ -153,8 +156,9 @@ and game CPU time.
    tiler-friendly passes** (HS's plan items 1-4): these are toolkit work that
    HS and the other ports share.
 4. **Compiler flags and lift_opt** (in place), then **PGO**.
-5. **Threads**: look at Afro's thread names under `top -H`, then decide on
-   ADPF membership, audio priority and placement (HS's placer is not ported).
+5. **Threads**: run once with `AFRO_SCHEDSTAT=1`, then the placement arms,
+   inF2's: baseline; `AFRO_RSX_CPUS=prime AFRO_WORKER_CPUS=noslow
+   AFRO_MAIN_CPUS=noslow`; `AFRO_THREAD_PLACE=1` (inF1's layout).
 6. **SPU code in registers** (`spu_lifter.py --promote-regs`,
    `--defer-float-checks`) for Afro's job modules and FMOD's mixer, as HS did.
 
