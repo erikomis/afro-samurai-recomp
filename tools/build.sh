@@ -12,6 +12,7 @@
 #   BUILD_ALLOW_FULL=1       allow rebuilding more than MAX_CHUNKS lifted chunks
 #   BUILD_SLOT_WAIT=1        wait for the shared build slot instead of refusing
 #   AFRO_BUILD_SLOT=0        skip the shared slot (no other port on this Mac)
+#                            (tools/slot.sh; AFRO_SLOT_WAIT=1 works as well)
 #
 # The shared slot, /Users/Shared/r1sweep/slot.lock, is the one the ports on
 # this Mac take around their compiles and heavy runs (Heavenly Sword's
@@ -47,11 +48,8 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     rm -rf "$LOCK"; mkdir "$LOCK" || refuse "cannot take $LOCK"
 fi
 echo $$ > "$LOCK/pid"; echo "$OWNER" > "$LOCK/owner"
-SLOT=/Users/Shared/r1sweep/slot.lock SLOT_MINE=
-release_slot() {
-    [ -n "$SLOT_MINE" ] && grep -qF "pid $$" "$SLOT/owner" 2>/dev/null && { rm -f "$SLOT/owner"; rmdir "$SLOT" 2>/dev/null; }
-}
-trap 'release_slot; rm -rf "$LOCK"' EXIT
+source "${0:A:h}/slot.sh"
+trap 'afro_release_slot; rm -rf "$LOCK"' EXIT
 trap 'exit 143' TERM INT HUP   # a killed build still runs the EXIT trap
 
 # ninja -n stops at CMake's glob re-check when the manifest is build.ninja, so
@@ -67,17 +65,8 @@ echo "build: $steps steps, $chunks lifted chunks, ${free_gb} GB free on disk"
 [ "$chunks" -gt $MAX_CHUNKS ] && [ -z "$BUILD_ALLOW_FULL" ] && \
     refuse "$chunks lifted chunks would rebuild. A target-wide flag or a reconfigure does this; fix that, or set BUILD_ALLOW_FULL=1"
 
-if [ "${AFRO_BUILD_SLOT:-1}" != 0 ]; then
-    mkdir -p -m 700 "${SLOT:h}" 2>/dev/null
-    [[ -d ${SLOT:h} && ! -L ${SLOT:h} && -O ${SLOT:h} ]] \
-        || refuse "${SLOT:h} is not a directory of this user's (a symlink, or someone else's)"
-    until mkdir "$SLOT" 2>/dev/null; do
-        [ -n "$BUILD_SLOT_WAIT" ] || refuse "shared build slot held by: $(cat "$SLOT/owner" 2>/dev/null)"
-        sleep 30
-    done
-    print -r -- "AfroSamurai build $chunks chunks ($OWNER) $(date) pid $$" > "$SLOT/owner"
-    SLOT_MINE=1
-fi
+[ -n "$BUILD_SLOT_WAIT" ] && AFRO_SLOT_WAIT=1
+afro_take_slot "build $chunks chunks ($OWNER)" || refuse "no shared build slot (see above)"
 
 log=$AFRO_ROOT/cache/build-last.log
 ninja -j$JOBS $EXE > "$log" 2>&1 &

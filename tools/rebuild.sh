@@ -30,7 +30,17 @@ jobs=(); [ -n "$JOBS" ] && jobs=(-j "$JOBS")
 
 say() { print -P "%B==> $*%b"; }
 
+# The lifts are heavy work: they take the Mac's shared slot (tools/slot.sh),
+# given back before the build step, whose build.sh takes it on its own.
+source "$here/slot.sh"
+trap afro_release_slot EXIT
+trap 'exit 143' TERM INT HUP
+
 for s in $steps; do
+    case $s in
+    analyse|lift|spu) afro_take_slot "rebuild $s" || exit 1 ;;
+    *) afro_release_slot ;;
+    esac
     case $s in
     stage)
         say "stage"
