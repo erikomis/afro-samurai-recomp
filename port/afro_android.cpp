@@ -150,22 +150,30 @@ static void link_to(const std::string& target, const std::string& link)
  * as the Resistance port (same tablet) uses them, after libadrenotools and
  * soyjxck/dod3-recomp:
  *
- *  - ADPF (APerformanceHint): one session holding the game's worker threads,
- *    told the frame budget and what each frame actually took, so the
- *    scheduler raises clocks and places the threads ahead of a miss. Resolved
- *    with dlsym: the symbols are API 33/34. AFRO_ADPF=0 turns it off.
+ *  - ADPF (APerformanceHint): one session told the frame budget and what each
+ *    frame actually took, so the scheduler raises clocks ahead of a miss.
+ *    Resolved with dlsym: the symbols are API 33/34. AFRO_ADPF=0 turns it off.
  *  - Adreno turbo: KGSL_PROP_PWRCTRL on /dev/kgsl-3d0 holds the GPU clock
- *    while the app is in front (it is given back in the background and at
- *    exit). AFRO_ADRENO_TURBO=0 turns it off.
+ *    while the app is in front (given back in the background and at exit).
  *
- * Threads join through ps3_android_adpf_register_thread, which the toolkit
- * calls weakly from every guest worker as it starts (host_worker_qos.h) and
- * from the present thread. Core pinning is not used: it measured worse on
- * this SoC in the Resistance 2 port (8.5 against 12.5 fps).
- *
- * [HS] Both on by default as in the Heavenly Sword port (measured there and
- * in the Resistance ports, not on Afro Samurai); the frame budget given to
- * ADPF is AFRO_ADPF_TARGET_MS in main.cpp.
+ * Heat (2026-12-22, the owner: 100-105 C is not acceptable; the shared report
+ * /Users/Shared/r1android/research/reports/android-cpu-heat-ideas-2026-12-22.md
+ * sections 0-2 and 11). The other ports' defaults boost everything; this one
+ * starts without them:
+ *  - turbo OFF unless AFRO_ADRENO_TURBO=1: the GPU needs a fraction of the
+ *    frame and shares the SoC's thermal budget with the CPU;
+ *  - the session holds the critical path only, the guest's main PPU thread
+ *    and the RSX FIFO thread (afro_android_main_thread/_rsx_thread); the
+ *    other workers no longer join (PS3RECOMP_WORKER_QOS=0, which also leaves
+ *    them Android's default timer slack). AFRO_ADPF_ALL=1 brings back the
+ *    old session of every worker with 1 us slack;
+ *  - the target is the real frame period (AFRO_ADPF_TARGET_MS, 33.3) and the
+ *    actual is the main PPU thread's CPU time over the frame, not the wall
+ *    time between presents, so waits do not read as work and a frame under
+ *    30 fps does not ask for clocks forever. AFRO_ADPF_ACTUAL=wall reverts;
+ *  - 1 us timer slack on the frame clock's thread alone.
+ * Core pinning is not used: it measured worse on this SoC in the Resistance 2
+ * port (8.5 against 12.5 fps).
  * -----------------------------------------------------------------------*/
 #define AFRO_KGSL_IOC_TYPE      0x09
 #define AFRO_KGSL_PROP_PWRCTRL  0xE
@@ -182,7 +190,10 @@ static std::atomic<int> s_turbo{0};
 
 static void set_turbo(int enable)
 {
-    if (enable && env_off("AFRO_ADRENO_TURBO")) return;
+    if (enable) {   /* off by default (heat, above): AFRO_ADRENO_TURBO=1 holds the clock */
+        const char* e = getenv("AFRO_ADRENO_TURBO");
+        if (!(e && strcmp(e, "1") == 0)) return;
+    }
     const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
     if (fd < 0) return;
     uint32_t pwrctrl = enable ? 0u : 1u;   /* 0: no idle power control, clocks held */
@@ -218,6 +229,10 @@ bool s_tried, s_down;
 int32_t s_tids[kMaxTids];
 int s_ntids;
 int64_t s_rate_ns, s_target_ns, s_last_report_ns, s_pending_max_ns;
+/* The main PPU thread's CPU clock, and its reading at the last frame. */
+clockid_t s_main_clock;
+bool s_main_clock_ok, s_actual_wall;
+int64_t s_main_cpu_prev;
 
 int64_t mono_ns()
 {
@@ -280,7 +295,7 @@ void init_locked()
 
 }  // namespace
 
-extern "C" void ps3_android_adpf_register_thread(int32_t tid)
+static void adpf_add(int32_t tid)
 {
     if (tid <= 0) return;
     std::lock_guard<std::mutex> lk(s_mu);
@@ -293,14 +308,37 @@ extern "C" void ps3_android_adpf_register_thread(int32_t tid)
     push_threads_locked();
 }
 
+/* The toolkit's workers (host_worker_qos.h). With the default
+ * PS3RECOMP_WORKER_QOS=0 they never call this; AFRO_ADPF_ALL=1 lets them in. */
+extern "C" void ps3_android_adpf_register_thread(int32_t tid)
+{
+    adpf_add(tid);
+}
+
 /* Once per presented frame, from the frame clock (main.cpp): the frame
  * budget and how long this frame took, present to present. */
 extern "C" void afro_android_frame(int64_t target_ns, int64_t actual_ns)
 {
     std::lock_guard<std::mutex> lk(s_mu);
     if (s_down) return;
-    if (!s_tried) init_locked();
+    if (!s_tried) {
+        init_locked();
+        const char* a = getenv("AFRO_ADPF_ACTUAL");
+        s_actual_wall = a && strcmp(a, "wall") == 0;
+        fprintf(stderr, "[adpf] actual = %s\n", s_actual_wall || !s_main_clock_ok
+                ? "wall time between presents" : "main PPU thread CPU time");
+    }
     if (!s_mgr) return;
+    if (!s_actual_wall && s_main_clock_ok) {
+        timespec ts;
+        if (clock_gettime(s_main_clock, &ts) == 0) {
+            const int64_t cpu = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+            const int64_t d = s_main_cpu_prev ? cpu - s_main_cpu_prev : 0;
+            s_main_cpu_prev = cpu;
+            if (d <= 0) return;   /* first frame */
+            actual_ns = d;
+        }
+    }
     if (!s_sess) {
         prune_locked();
         if (s_ntids <= 0) return;
@@ -384,14 +422,25 @@ static int lifecycle_watch(void*, SDL_Event* ev)
  * out: it was neutral for HS's frame rate, and what it did for audio was tied
  * to HS's FMOD thread names. Look at Afro's thread names on the tablet first.
  * -----------------------------------------------------------------------*/
+/* The guest's main PPU thread: the frame's critical path. Named for profiles,
+ * in the ADPF session, and its CPU clock is the session's actual. */
 extern "C" void afro_android_main_thread(void)
 {
     prctl(PR_SET_NAME, "ppu main", 0, 0, 0);
+    {
+        std::lock_guard<std::mutex> lk(s_mu);
+        s_main_clock_ok = pthread_getcpuclockid(pthread_self(), &s_main_clock) == 0;
+    }
+    adpf_add((int32_t)syscall(SYS_gettid));
 }
 
+/* The RSX FIFO thread, which runs the frame clock: the one thread that needs
+ * microsecond sleeps (1 us timer slack), and in the session. */
 extern "C" void afro_android_rsx_thread(void)
 {
     prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
+    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+    adpf_add((int32_t)syscall(SYS_gettid));
 }
 
 #ifdef AFRO_PGO_GENERATE
@@ -593,10 +642,14 @@ void afro_android_setup(int* argc, char*** argv)
     /* A tablet's accelerometer is not a pad: SDL would list it as joystick 0. */
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 
-    /* [HS] 1 us timer slack (Android's default is 50 us): the frame clock and
-     * the guest's waits sleep for short spans many times a frame. */
-    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
-    set_turbo(1);
+    /* Heat: no process-wide 1 us timer slack (HS sets it): only the frame
+     * clock's thread gets it (afro_android_rsx_thread). The toolkit's workers
+     * neither set it nor join ADPF unless AFRO_ADPF_ALL=1. */
+    {
+        const char* all = getenv("AFRO_ADPF_ALL");
+        if (!(all && strcmp(all, "1") == 0)) set_default("PS3RECOMP_WORKER_QOS", "0");
+    }
+    set_turbo(1);   /* a no-op unless AFRO_ADRENO_TURBO=1 */
 #ifdef AFRO_PGO_GENERATE
     pgo_start(r);
 #endif

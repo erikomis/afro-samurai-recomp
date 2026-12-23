@@ -105,6 +105,28 @@ livelock guard), and never takes over a lock whose owner line starts with
 "erik". `package_apk.sh --install` goes through `install.sh` for that
 reason.
 
+## Heat: this port starts without the boost-everything defaults
+
+The owner's goal (2026-12-22): a steady 30 where it is within reach, then less
+heat on every port; 100-105 C is not acceptable. From the shared report
+(/Users/Shared/r1android/research/reports/android-cpu-heat-ideas-2026-12-22.md),
+Afro's defaults differ from the other ports' from the first build:
+
+| | other ports | Afro | back to theirs |
+|---|---|---|---|
+| Adreno turbo (GPU clock held) | on | off | `AFRO_ADRENO_TURBO=1` |
+| ADPF threads | every worker (up to 32) | main PPU + RSX FIFO | `AFRO_ADPF_ALL=1` |
+| ADPF target | 28 ms | 33.3 ms | `AFRO_ADPF_TARGET_MS=28` |
+| ADPF actual | wall time between presents | main PPU thread CPU time | `AFRO_ADPF_ACTUAL=wall` |
+| 1 us timer slack | whole process | the frame clock's thread | `AFRO_ADPF_ALL=1` (workers) |
+| sustained performance mode | off | on where supported | `AFRO_SUSTAINED=0` |
+| Game Mode config | none | performance + battery declared, no OEM downscale/fps override | |
+| 30 Hz frame-rate vote | none | opt-in | `AFRO_FPS_VOTE=30` |
+
+None of these are measured on Afro yet. Judge heat only after about 5 minutes
+of warm-up, in the same scene. Report fps average, worst 5 s, max temperature
+and game CPU time.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's

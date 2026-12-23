@@ -22,6 +22,10 @@
         android:hardwareAccelerated="true"
         android:isGame="true"
         android:appCategory="game">
+        <!-- Game Mode: declaring support also turns off OEM interventions
+             (forced downscaling, fps overrides); res/xml/game_mode_config.xml. -->
+        <meta-data android:name="android.game_mode_config"
+                   android:resource="@xml/game_mode_config" />
         <activity android:name=".AfroActivity"
             android:label="@string/app_name"
             android:alwaysRetainTaskState="true"

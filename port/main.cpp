@@ -262,16 +262,18 @@ static void present_guest_frame(void)
     const unsigned long long t1 = mono_us();
     pace_note(t0, t1);
 #ifdef __ANDROID__
-    /* ADPF wants each frame's duration against the budget: present to present.
-     * [HS] A 30 fps budget with headroom, 28 ms (the Resistance port's, kept
-     * by Heavenly Sword); a gap over 250 ms is a load or a pause, not a frame.
-     * AFRO_ADPF_TARGET_MS changes it. */
+    /* ADPF wants each frame's work against the budget. The budget is the real
+     * 30 fps period, 33.3 ms (not the other ports' 28: an under-target budget
+     * asks for clocks on every frame, heat); afro_android.cpp reports the main
+     * PPU thread's CPU time, the wall time passed here only with
+     * AFRO_ADPF_ACTUAL=wall. A gap over 250 ms is a load or a pause, not a
+     * frame. AFRO_ADPF_TARGET_MS changes the budget. */
     {
         static unsigned long long prev;
         static int64_t target_ns = -1;
         if (target_ns < 0) {
             const char* e = getenv("AFRO_ADPF_TARGET_MS");
-            target_ns = (int64_t)((e && *e ? atof(e) : 28.0) * 1e6);
+            target_ns = (int64_t)((e && *e ? atof(e) : 33.333) * 1e6);
         }
         if (prev && t1 - prev < 250000ull) afro_android_frame(target_ns, (int64_t)(t1 - prev) * 1000);
         prev = t1;
