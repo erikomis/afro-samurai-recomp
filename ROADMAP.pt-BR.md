@@ -249,7 +249,9 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   volta e um arquivo de 2,7 MB a cada 120 apresentações); sem ela (o
   `tools/probe.sh` agora a desliga nas medições com trace): 29,85 fps, p99
   43 ms, 3 quadros acima de 50 ms em 45 s, todos num trecho só quando a
-  luta começa. As paradas de 0,5-0,8 s da primeira medição foram o Mac sem
+  luta começa, quando todas as threads (disco, Bink, FMOD, controle,
+  render) pararam juntas por 100 ms e 45 ms: o Mac pausando o processo
+  (swap em 16 GB com outros ports rodando), não o jogo. As paradas de 0,5-0,8 s da primeira medição foram o Mac sem
   memória (swap cheio por outras sessões: todas as threads pararam
   juntas), não o jogo.
 - [x] O toolkit v0.20 (`AFRO_TOOLKIT=v20`, 23/12/2026): na luta da vila,

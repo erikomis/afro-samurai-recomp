@@ -68,7 +68,9 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   seen first was the probe's own frame dump (a read-back and a 2.7 MB file
   every 120 presents); with it off (`tools/probe.sh` now turns it off in
   traced runs): 29.85 fps, p99 43 ms, 3 frames over 50 ms in 45 s, all in
-  one burst as the fight starts. The 0.5-0.8 s stalls in the first run
+  one burst as the fight starts, when every thread (disc, Bink, FMOD, pad,
+  render) stopped at once for 100 ms and 45 ms: the host pausing the
+  process (swap at 16 GB with other ports running), not the game. The 0.5-0.8 s stalls in the first run
   were the Mac out of memory (swap full from other sessions: every thread
   stopped at once), not the game.
 - [x] The disc inventoried ([`docs/game-manifest.md`](docs/game-manifest.md)):
