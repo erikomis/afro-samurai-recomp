@@ -71,6 +71,9 @@ afro_take_slot "build $chunks chunks ($OWNER)" || refuse "no shared build slot (
 log=$AFRO_ROOT/cache/build-last.log
 ninja -j$JOBS $EXE > "$log" 2>&1 &
 pid=$!
+# A killed build takes its ninja with it: an orphaned ninja kept compiling
+# after the EXIT trap had given the shared slot away.
+trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null; afro_release_slot; rm -rf "$LOCK"' EXIT
 low=100
 while kill -0 $pid 2>/dev/null; do
     f=$(memory_pressure 2>/dev/null | awk -F': ' '/free percentage/{print int($2)}')
