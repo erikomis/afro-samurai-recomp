@@ -45,6 +45,8 @@ afro_device_lock() {   # <what>
     done
     AFRO_DEVICE_LOCK=/Users/Shared/r1android/device-$serial.lock
     mkdir -p /Users/Shared/r1android 2>/dev/null
+    afro_own_path /Users/Shared/r1android || {
+        print -u2 "device: /Users/Shared/r1android is not this user's alone (a symlink, another owner, or writable by others)"; return 1; }
     # The queue between ports: a waiting port keeps <lock>.want fresh with its
     # owner line, and a port about to take the lock first waits while another
     # port's .want is under 6 min old (and its pid alive). Back-to-back runs

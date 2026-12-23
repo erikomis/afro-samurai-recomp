@@ -25,13 +25,7 @@ SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 [ -z "$SDK" ] && [ -n "$DEPS" ] && [ -d "$DEPS/sdk" ] && SDK=$DEPS/sdk
 # A shared fallback is only used when this user owns it and nobody else can
 # write to it: its libraries and tools end up inside the APK.
-afro_own_dir() {
-    [ -d "$1" ] || return 1
-    local owner perm
-    owner=$(stat -f %Su "$1" 2>/dev/null) && perm=$(stat -f %Lp "$1" 2>/dev/null) || return 1
-    [ "$owner" = "$(id -un)" ] && (( (8#$perm & 8#022) == 0 ))
-}
-[ -z "$SDK" ] && afro_own_dir /Users/Shared/r1android/toolchains/sdk && SDK=/Users/Shared/r1android/toolchains/sdk
+[ -z "$SDK" ] && afro_own_path /Users/Shared/r1android/toolchains/sdk && SDK=/Users/Shared/r1android/toolchains/sdk
 [ -z "$SDK" ] && [ -d "$HOME/Android/sdk" ] && SDK=$HOME/Android/sdk
 [ -z "$ANDROID_NDK" ] && ANDROID_NDK=${ANDROID_NDK_HOME:-$(print -l $SDK/ndk/*(N/) | tail -1)}
 ABUILD=${AFRO_ANDROID_BUILD:-$AFRO_ROOT/build/android-arm64}
@@ -85,7 +79,7 @@ if [ -z "$PH" ]; then
     # the game has one, is skipped.
     FF=${AFRO_FFMPEG_ANDROID:-}
     [ -z "$FF" ] && [ -n "$DEPS" ] && [ -d "$DEPS/ffmpeg" ] && FF=$DEPS/ffmpeg
-    [ -z "$FF" ] && afro_own_dir /Users/Shared/r1android/ffmpeg-android && afro_own_dir /Users/Shared/r1android/ffmpeg-android/lib && FF=/Users/Shared/r1android/ffmpeg-android
+    [ -z "$FF" ] && afro_own_path /Users/Shared/r1android/ffmpeg-android && afro_own_path /Users/Shared/r1android/ffmpeg-android/lib && FF=/Users/Shared/r1android/ffmpeg-android
     if [ -f "$FF/lib/libavcodec.so" ] && [ -f "$FF/lib/libavutil.so" ]; then
         for l in libavcodec.so libavutil.so; do
             "$LLVM/bin/llvm-strip" --strip-unneeded -o "$out/stage/lib/arm64-v8a/$l" "$FF/lib/$l" || die "strip $l failed"

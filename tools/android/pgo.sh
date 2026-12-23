@@ -31,15 +31,9 @@ die() { print -u2 "pgo: $*"; exit 1; }
 
 # The shared SDK only when this user owns it and no one else can write to it
 # (it runs llvm-profdata from there), as build.sh does.
-afro_own_dir() {
-    [ -d "$1" ] || return 1
-    local owner perm
-    owner=$(stat -f %Su "$1" 2>/dev/null) && perm=$(stat -f %Lp "$1" 2>/dev/null) || return 1
-    [ "$owner" = "$(id -un)" ] && (( (8#$perm & 8#022) == 0 ))
-}
 ndk() {
     local sdk=${ANDROID_HOME:-${AFRO_ANDROID_DEPS:+$AFRO_ANDROID_DEPS/sdk}}
-    [ -z "$sdk" ] && afro_own_dir /Users/Shared/r1android/toolchains/sdk && sdk=/Users/Shared/r1android/toolchains/sdk
+    [ -z "$sdk" ] && afro_own_path /Users/Shared/r1android/toolchains/sdk && sdk=/Users/Shared/r1android/toolchains/sdk
     print -l ${ANDROID_NDK:-} $sdk/ndk/*(N/) | tail -1
 }
 
