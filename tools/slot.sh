@@ -7,7 +7,12 @@
 #   afro_release_slot       give it back if it is still ours
 #
 #   AFRO_BUILD_SLOT=0       skip the slot (no other port on this Mac)
-AFRO_SLOT=/Users/Shared/r1sweep/slot.lock AFRO_SLOT_MINE=
+AFRO_SLOT=/Users/Shared/r1sweep/slot.lock AFRO_SLOT_MINE= AFRO_SLOT_LINE=
+# Every take and release, with the time and the owner line, in
+# cache/slot.log: what a question about who held the slot when is answered from.
+afro_slot_log() {
+    print -r -- "$(date '+%Y-%m-%d %H:%M:%S') pid $$ $1: $AFRO_SLOT_LINE" >> "${AFRO_ROOT:-.}/cache/slot.log" 2>/dev/null
+}
 afro_take_slot() {
     [ "${AFRO_BUILD_SLOT:-1}" = 0 ] && return 0
     [ -n "$AFRO_SLOT_MINE" ] && return 0
@@ -24,11 +29,20 @@ afro_take_slot() {
         [ -n "$said" ] || { print -u2 "slot: waiting, held by: $(cat "$AFRO_SLOT/owner" 2>/dev/null)"; said=1; }
         sleep 5   # a 30 s poll kept losing the slot to ports that retake it between runs
     done
-    print -r -- "AfroSamurai $1 $(date) pid $$" > "$AFRO_SLOT/owner"
+    AFRO_SLOT_LINE="AfroSamurai $1 $(date) pid $$"
+    print -r -- "$AFRO_SLOT_LINE" > "$AFRO_SLOT/owner"
     AFRO_SLOT_MINE=1
+    afro_slot_log "taken"
 }
 afro_release_slot() {
     [ -n "$AFRO_SLOT_MINE" ] || return 0
-    grep -qF "pid $$" "$AFRO_SLOT/owner" 2>/dev/null && { rm -f "$AFRO_SLOT/owner"; rmdir "$AFRO_SLOT" 2>/dev/null; }
+    # The owner line must be ours to the letter: a substring test ("pid 6215"
+    # in "pid 62158") could remove another port's live lock.
+    if [[ $(cat "$AFRO_SLOT/owner" 2>/dev/null) == "$AFRO_SLOT_LINE" ]]; then
+        rm -f "$AFRO_SLOT/owner"; rmdir "$AFRO_SLOT" 2>/dev/null
+        afro_slot_log "released"
+    else
+        afro_slot_log "not released: owner is now '$(cat "$AFRO_SLOT/owner" 2>/dev/null)'"
+    fi
     AFRO_SLOT_MINE=
 }
