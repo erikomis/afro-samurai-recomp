@@ -511,6 +511,14 @@ PS3_HDD0_ROOT=<pasta vazia>/dev_hdd0`. START pula os vídeos do boot:
 apertado a cada 2 s a partir dos 12 s, o menu aparece em uns 18 s. Os testes
 rodam mudos (`PS3_AUDIO_MUTE=0` entre as variáveis traz o som de volta).
 
+Um ponto mais adiante do jogo: `tools/install_savedata.py <pasta do save>
+<pasta de teste>/dev_hdd0/home/00000001/savedata` instala um save feito num
+PS3 (decifra o `AFRO_0.SAV` com as chaves de
+`~/Library/Application Support/afro-samurai-recomp/keys/savedata_keys.txt`,
+nunca neste repositório), e `--level <nome>` aponta uma cópia para outra fase
+(experimental). Rode com `PS3_GAMEDATA_ROOT=<pasta de teste>
+PS3_HDD0_ROOT=<pasta de teste>/dev_hdd0`.
+
 Iniciar o jogo pelo depurador não funciona direito; anexar o `lldb` ao
 processo já rodando funciona, e a memória do guest é lida pelo símbolo
 `vm_base` (big-endian).

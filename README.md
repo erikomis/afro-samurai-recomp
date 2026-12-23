@@ -493,6 +493,14 @@ PS3_HDD0_ROOT=<empty dir>/dev_hdd0`. START skips the boot movies: pressed
 every 2 s from 12 s on, the menu is up in about 18 s. Probes run muted
 (`PS3_AUDIO_MUTE=0` among the variables brings the sound back).
 
+A later point of the game: `tools/install_savedata.py <save folder> <test
+tree>/dev_hdd0/home/00000001/savedata` installs a save made on a PS3 (it
+decrypts `AFRO_0.SAV` with the keys in
+`~/Library/Application Support/afro-samurai-recomp/keys/savedata_keys.txt`,
+never in this repository), and `--level <name>` points a copy at another
+level (experimental). Run it with `PS3_GAMEDATA_ROOT=<test tree>
+PS3_HDD0_ROOT=<test tree>/dev_hdd0`.
+
 A debugger does not launch the game cleanly; attaching `lldb` to the
 running process does, and guest memory is read through the `vm_base` symbol
 (big-endian).
