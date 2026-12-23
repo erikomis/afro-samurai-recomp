@@ -33,9 +33,15 @@ refuse() { print -u2 "build: REFUSED: $*"; exit 2; }
 mkdir -p "$AFRO_ROOT/cache"
 [ -f "$AFRO_BUILD/build.ninja" ] || refuse "no $AFRO_BUILD/build.ninja; configure first (tools/rebuild.sh build)"
 
-others=$(pgrep -x ninja | while read p; do ps -o pid=,etime=,command= -p $p; done)
-[ -n "$others" ] && refuse "another ninja is running, wait for it:
+# BUILD_SLOT_WAIT=1 waits for another port's ninja too, instead of refusing.
+while :; do
+    others=$(pgrep -x ninja | while read p; do ps -o pid=,etime=,command= -p $p; done)
+    [ -z "$others" ] && break
+    [ -n "$BUILD_SLOT_WAIT" ] || refuse "another ninja is running, wait for it:
 $others"
+    [ -n "$said_ninja" ] || { print -u2 "build: waiting for another ninja: $others"; said_ninja=1; }
+    sleep 10
+done
 
 free_gb=$(df -g "$AFRO_ROOT" | awk 'NR==2{print $4}')
 [ "$free_gb" -lt $MIN_DISK_GB ] && refuse "only ${free_gb} GB free on disk (minimum $MIN_DISK_GB)"
