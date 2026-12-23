@@ -368,10 +368,29 @@ void afro_android_setup(int* argc, char*** argv)
      * sparse hash still runs every frame and catches dynamic uploads). */
     set_default("PS3RECOMP_ENG_TEXHASH_EVERY", "32");
     /* [HS] a short lock-line spin (~5 us) before the futex park: contended
-     * SPU GETLLAR/PUTLLC handoffs stay quick without burning cores.
-     * (SPU_LLAR_PARK, which HS also sets, does not exist in ../ps3recomp-afro20
-     * and is not set here.) */
+     * SPU GETLLAR/PUTLLC handoffs stay quick without burning cores. */
     set_default("SPU_LOCKLINE_SPIN", "512");
+    /* Heat: waits that block instead of spinning or making syscalls, none
+     * of them a change to any result (the toolkit's comments; all measured on
+     * other ports, not on Afro):
+     *  - [HS] SPU_LLAR_BACKOFF=64 + SPU_LLAR_PARK=1: a GETLLAR spinner parks
+     *    on a condition variable (HS: sched_yield 4.3% -> 0.06% of samples);
+     *  - [inF1] SPU_CH_GENWAIT=1: a blocked SPU channel read sleeps on the
+     *    condvar's generation instead of polling every 10 ms (11.8 -> 12.3
+     *    fps there);
+     *  - [PES] SPU_FLOAT_RZ=1: single-precision SPU float ops run natively in
+     *    the round-toward-zero mode the SPU uses, exact, about 3x the float
+     *    throughput of the checked helpers (PES: -8% CPU).
+     * SPU_APPROX_FLOAT (+5.3% on inF2, results differ for extended-range
+     * values) and VK_SET_SPLIT (+4-5% on inF2) stay off until an A/B on the
+     * tablet: the owner's rule is no visible change. */
+    set_default("SPU_LLAR_BACKOFF", "64");
+    set_default("SPU_LLAR_PARK", "1");
+    set_default("SPU_CH_GENWAIT", "1");
+    set_default("SPU_FLOAT_RZ", "1");
+    /* GPU time of each frame's batches (timestamp queries, read without a
+     * stall): the GPU part of the ADPF report (afro_heat.cpp). */
+    set_default("PS3RECOMP_VK_GPU_TIME", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
 

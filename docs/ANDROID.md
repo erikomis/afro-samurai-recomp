@@ -125,6 +125,11 @@ Afro's defaults differ from the other ports' from the first build:
 | frame-rate vote | none | 30 Hz while the game holds 30 (2 s at 29.5+), cleared under 27.5 | `AFRO_FPS_VOTE=0` / a fixed rate |
 | sustained performance mode | off | on where supported | `AFRO_SUSTAINED=0` |
 | Game Mode config | none | performance + battery declared, no OEM downscale/fps override | |
+| SPU lock-line waits | spin + sched_yield | park on a condvar (`SPU_LLAR_BACKOFF=64`, `SPU_LLAR_PARK=1`, from HS) | set them to 0 in env.txt |
+| blocked SPU channel reads | poll every 10 ms | sleep on the condvar generation (`SPU_CH_GENWAIT=1`, from inF1) | `SPU_CH_GENWAIT=0` |
+| SPU single-precision floats | checked helpers | native in round-toward-zero, exact (`SPU_FLOAT_RZ=1`) | `SPU_FLOAT_RZ=0` |
+| SPU approximate floats | | off (inF2 +5.3%, differs for extended-range values) | `SPU_APPROX_FLOAT=1` for the A/B |
+| UBOs and textures in separate descriptor sets | | off (inF2 +4-5%) | `VK_SET_SPLIT=1` for the A/B |
 | marked busy-wait loops | spin | WFE armed on the polled line after 50 us (`tools/spin_waits.txt`, none marked yet) | `PPU_SPIN_WFE=0`, `PPU_SPIN_NAP_US` |
 
 The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten

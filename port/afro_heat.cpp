@@ -23,8 +23,9 @@
  *                           reading as work.
  *   AFRO_ADPF_WD2=0         plain reportActualWorkDuration instead of
  *                           reportActualWorkDuration2 (API 35: start, total,
- *                           CPU and GPU parts; GPU 0, the Vulkan backend has
- *                           no timestamp queries yet).
+ *                           CPU and GPU parts; the GPU part from the Vulkan
+ *                           backend's timestamps, rsx_vk_gpu_frame_ns, with
+ *                           PS3RECOMP_VK_GPU_TIME=1, set in afro_android.cpp).
  *   AFRO_ADPF_HELPERS       where the toolkit's other workers (SPU, audio,
  *                           I/O, shader compiles: host_worker_qos.h) go:
  *                           efficient (default): a second session with
@@ -77,6 +78,10 @@
 
 #include <atomic>
 #include <mutex>
+
+/* The Vulkan backend's GPU time of the last measured frame (toolkit, with
+ * PS3RECOMP_VK_GPU_TIME=1); weak, so a toolkit without it links too. */
+extern "C" __attribute__((weak)) int64_t rsx_vk_gpu_frame_ns(void);
 
 namespace {
 
@@ -250,7 +255,8 @@ void init_locked()
     if (!s_wd) s_wd2 = false;
     fprintf(stderr, "[adpf] actual = %s, report%s, helpers %s, load hints %s\n",
             s_actual_wall || !s_main_clock_ok ? "wall time between presents" : "main PPU thread CPU time",
-            s_wd2 ? "ActualWorkDuration2 (cpu, gpu 0)" : "ActualWorkDuration",
+            s_wd2 ? (rsx_vk_gpu_frame_ns ? "ActualWorkDuration2 (cpu, gpu from timestamps)"
+                                         : "ActualWorkDuration2 (cpu, gpu 0)") : "ActualWorkDuration",
             s_help_mode == HELP_EFFICIENT ? (s_api.setPreferPowerEfficiency ? "power-efficient session"
                                                                               : "session (no power-efficiency API)")
             : s_help_mode == HELP_CRITICAL ? "in the critical session" : "none",
@@ -511,9 +517,12 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
     int rc;
     if (s_wd2) {
         s_api.wdSetStart(s_wd, start);
-        s_api.wdSetTotal(s_wd, actual);
         s_api.wdSetCpu(s_wd, actual);
-        s_api.wdSetGpu(s_wd, 0);
+        /* The GPU time of a frame one or two frames back (0 when unknown);
+         * the total is the longer of the two sides, which run in parallel. */
+        const int64_t gpu = rsx_vk_gpu_frame_ns ? rsx_vk_gpu_frame_ns() : 0;
+        s_api.wdSetTotal(s_wd, gpu > actual ? gpu : actual);
+        s_api.wdSetGpu(s_wd, gpu > 0 ? gpu : 0);
         rc = s_api.reportActualWorkDuration2(s_crit.sess, s_wd);
     } else {
         rc = s_api.reportActualWorkDuration(s_crit.sess, actual);
