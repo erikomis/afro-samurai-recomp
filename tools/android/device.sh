@@ -59,18 +59,40 @@ afro_device_lock() {   # <what>
     local want=$AFRO_DEVICE_LOCK.want old_want=${AFRO_DEVICE_LOCK%.lock}.want me_tag="afro-samurai $what pid $$ "
     # declared once, outside the loop: zsh prints a variable that "local"
     # meets again with a value, which flooded the waiters' logs
-    local free_for=0 wf wline wpid wage queued age
+    local free_for=0 wf wline wpid wage queued better age wtier
+    # The owner's tablet priority (2026-12-23,
+    # /Users/Shared/r1android/device-priority.txt): games closest to a
+    # steady 30 go first. A fresh waiter of a better tier is always deferred
+    # to, even with the lock free (no 120 s fallback); a waiter of a worse
+    # tier is not deferred to. The file is read as data (tier, tag regexes);
+    # nothing shared is sourced.
+    local prio_file=/Users/Shared/r1android/device-priority.txt
+    afro_prio_tier() {
+        [ -f $prio_file ] || { echo 9; return; }
+        awk -v t="$1" '$1 ~ /^[0-9]+$/ { for (i = 2; i <= NF; i++) if (t ~ ("^" $i "$")) { print $1; f = 1; exit } }
+                       END { if (!f) print 9 }' $prio_file
+    }
+    local my_tier=$(afro_prio_tier afro-samurai)
     while true; do
-        queued=""
-        for wf in "$want" "$old_want"; do
+        queued="" better=""
+        for wf in ${AFRO_DEVICE_LOCK%.lock}*want*(N.); do
             wline=$(cat "$wf" 2>/dev/null)
             [ -n "$wline" ] && [[ $wline != *"pid $$ "* ]] || continue
             wpid=$(print -r -- "$wline" | grep -o 'pid [0-9]*' | tail -1 | cut -d' ' -f2)
             wage=$(( $(date +%s) - $(stat -f %m "$wf" 2>/dev/null || echo 0) ))
-            if (( wage < 360 )) && [[ $wpid == <-> ]] && kill -0 $wpid 2>/dev/null; then
-                queued=$wline; break
-            fi
+            (( wage < 360 )) || continue
+            wtier=$(afro_prio_tier "${wline%% *}")
+            if (( wtier < my_tier )); then better=$wline; break; fi
+            (( wtier > my_tier )) && continue
+            if [[ $wpid == <-> ]] && kill -0 $wpid 2>/dev/null; then queued=$wline; fi
         done
+        if [ -n "$better" ]; then
+            free_for=0
+            (( waited >= max )) && { print -u2 "device: a better-tier port waited ${max} s: $better"; return 1; }
+            (( waited == 0 )) && print -u2 "device: priority: a better-tier port is waiting, deferring: $better"
+            [[ -L $want ]] || print -r -- "$me_tag$(date '+%Y-%m-%d %H:%M:%S')" > "$want"
+            sleep 5; (( waited += 5 )); continue
+        fi
         # Livelock guard (the rule the ports agreed on 2026-12-22, after ~3 h
         # with the lock free and every port deferring to another's fresh
         # .want): if the lock has been absent for 120 s in a row while this
