@@ -6,7 +6,25 @@ Status of the native Afro Samurai (`BLUS30264`) port to macOS/arm64 and what
 comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
 `[x]` = done and verified; `[ ]` = to do; "(in progress)" = being worked on.
 
-## Status at a glance (2026-12-08)
+## Status at a glance (2026-12-23)
+
+- **Mac, v0.20 toolkit (`AFRO_TOOLKIT=v20`):** a steady 30 in the village
+  fight (29.85 fps, p99 43 ms; the few slow frames left were the host
+  pausing the process). 30 minutes without a leak. All 14 level files open
+  from moved saves with no error and no unresolved call.
+- **New game options (2026-12-23), in the launcher's Assist section, all
+  off by default:** chase camera distance, damage dealt, damage taken (in
+  the v20 lift), and skippable cutscenes (the game's own shot skip turned on
+  for every shot: control at 60 s instead of 108 on New Game).
+- **Android (in progress):** the first APK runs on the Lenovo tablet at
+  about 25 fps in the village fight, 92 °C on average and near 100 at the
+  peak. Short of the goal (720p, a steady 30, cooler); the levers are tried
+  one by one on the tablet (docs/ANDROID.md).
+- **Next:** the tablet A/B of the switches waiting for it, then the
+  per-level sweep there; extra checkpoints, camera collision and jump
+  response on the Mac.
+
+Earlier status (2026-12-08):
 
 - **Gameplay renders correctly:** boot → menus → New Game or Continue → the
   3D loading screen → the opening cutscene and the combat tutorial, with
@@ -540,7 +558,11 @@ a port bug and a bug of the original game are different things.
   172 MB). Heat-first defaults (no GPU clock hold, ADPF on the two frame
   threads only, FIFO present, a 30 Hz vote, thermal easing); every lever
   has its own switch for the tablet A/B. Goal: 720p at a steady 30 without
-  reaching 100 C.
+  reaching 100 C. First tablet runs (2026-12-23, village fight, 240 s):
+  25.04 fps, worst 5 s 17.9, 192% of a core (the RSX thread 64), 99.9 C at
+  the peak. `SPU_LLAR_MULTI=1` won (+32%, now a default); thread
+  placements, mailbox present and the draw-engine memos lost and stay off.
+  Table and the queue in docs/ANDROID.md.
 - [ ] Windows and Linux, after macOS is playable.
 
 ### Out of scope for now

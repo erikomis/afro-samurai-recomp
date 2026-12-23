@@ -145,9 +145,33 @@ Afro's defaults differ from the other ports' from the first build:
 The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten
 wakeups a second) and AfroActivity (sustained mode, the vote, GameState).
 
-None of these are measured on Afro yet. Judge heat only after about 5 minutes
-of warm-up, in the same scene. Report fps average, worst 5 s, max temperature
-and game CPU time.
+Judge heat only after about 5 minutes of warm-up, in the same scene. Report
+fps average, worst 5 s, max temperature and game CPU time.
+
+### Measured on the tablet (2026-12-23)
+
+Village fight from the late save, 240 s, the same pad script, `AFRO_SCHEDSTAT=1`
+for the CPU split (CPU in % of one core; temperature the hottest CPU zone).
+Each group ran on one APK; numbers from different groups are not comparable.
+
+| run | change | fps mean | worst 5 s | CPU (RSX) | max °C |
+|---|---|---|---|---|---|
+| multi0 | `SPU_LLAR_MULTI=0` | 15.94 | 15.15 | | 102.5 |
+| multi1 | `SPU_LLAR_MULTI=1` (now the default) | 20.99 | 17.90 | 181 (76) | 101.3 |
+| sub0 | `VK_SUB_BATCH_MAX=0` | 20.95 | 19.26 | 178 (75) | 100.4 |
+| mbox1 | `AFRO_PRESENT=mailbox` | 20.45 | 17.89 | 177 (75) | 101.3 |
+| plB | `AFRO_THREAD_PLACE=1` | 16.27 | 12.24 | 183 (81) | 96.3 |
+| plA | `AFRO_RSX_CPUS=prime` + main/workers off the slow cores | 23.50 | 16.60 | 175 (63) | 102.9 |
+| rsxo1 | the draw-engine memos (`ENG_TEX_MEMO`, `PLAN_LAYOUT`, `TOPO_FAST`, `TEXHASH_LANES`, `VK_IB_FIRSTINDEX`) | 24.14 | 17.24 | 194 (66) | 100.3 |
+| base2 | the defaults, later the same morning | 25.04 | 17.87 | 192 (64) | 99.9 |
+
+So far only `SPU_LLAR_MULTI=1` won (+32%) and became a default; the thread
+placements and the memos lost or ran hotter and stay off. The game is about
+25 fps at 92 °C on average, near 100 at the peak: still short of the goal.
+In the queue for the next APK: `PS3RECOMP_ENG_REGMEMO`,
+`RSX_TEX_DECODE_FAST`, `AFRO_MALLOC_DECAY=1`, `PS3_AUDIO_OUT_STEREO=1`
+(FMOD mixes 2 channels instead of 5.1 in its 8-channel port),
+`PS3_FRAMECLOCK_US=1000` and `VK_SUBMIT_THREAD=1`.
 
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 

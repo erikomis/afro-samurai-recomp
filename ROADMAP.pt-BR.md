@@ -6,7 +6,25 @@ Estado do port nativo do Afro Samurai (`BLUS30264`) para macOS/arm64 e o que
 vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
 `[x]` = feito e verificado; `[ ]` = a fazer; "(em andamento)" = sendo feito.
 
-## Resumo (08/12/2026)
+## Resumo (23/12/2026)
+
+- **Mac, toolkit v0.20 (`AFRO_TOOLKIT=v20`):** 30 estáveis na luta da vila
+  (29,85 fps, p99 43 ms; os poucos quadros lentos que sobraram eram o host
+  pausando o processo). 30 minutos sem vazamento. Os 14 arquivos de fase
+  abrem a partir de saves movidos, sem erro e sem chamada não resolvida.
+- **Opções de jogo novas (23/12/2026), na seção Assistência do launcher,
+  todas desligadas por padrão:** distância da câmera, dano causado, dano
+  recebido (no lift v20) e pular cenas (o pulo do próprio jogo ligado para
+  todas as tomadas: controle em 60 s em vez de 108 no New Game).
+- **Android (em andamento):** o primeiro APK roda no tablet Lenovo a uns
+  25 fps na luta da vila, 92 °C em média e perto de 100 no pico. Ainda
+  longe da meta (720p, 30 estáveis, mais frio); as alavancas são testadas
+  uma a uma no tablet (docs/ANDROID.md).
+- **Próximo:** o A/B no tablet das chaves que estão esperando, depois a
+  varredura por fase lá; checkpoints extras, colisão da câmera e resposta
+  do pulo no Mac.
+
+Resumo anterior (08/12/2026):
 
 - **A gameplay é desenhada corretamente:** boot → menus → New Game ou
   Continue → a tela 3D de carregamento → a cutscene de abertura e o tutorial
@@ -565,7 +583,12 @@ bug do port e bug do jogo original são coisas diferentes.
   APK de 172 MB). Padrões pensando no aquecimento (sem travar o clock da
   GPU, ADPF só nas duas threads do quadro, present FIFO, voto de 30 Hz,
   alívio térmico); cada alavanca tem sua própria chave para o A/B no
-  tablet. Meta: 720p a 30 estáveis sem chegar a 100 °C.
+  tablet. Meta: 720p a 30 estáveis sem chegar a 100 °C. Primeiros testes
+  no tablet (23/12/2026, luta da vila, 240 s): 25,04 fps, pior trecho de
+  5 s 17,9, 192% de um núcleo (a thread do RSX 64), 99,9 °C no pico.
+  `SPU_LLAR_MULTI=1` ganhou (+32%, agora padrão); posicionamento de
+  threads, present mailbox e as memos do draw engine perderam e ficam
+  desligados. Tabela e a fila em docs/ANDROID.md.
 - [ ] Windows e Linux, depois que o macOS estiver jogável.
 
 ### Fora do escopo por enquanto
