@@ -668,6 +668,17 @@ static void afro_defaults(void)
      *     (sys_spu_thread_read_ls by chain handle); with SPU_LSREAD_TRACE=1 a
      *     run through boot, menu, a level and a fight called it 0 times. */
     setenv("SPURS_JOB_LS_KEEP", "0", 0);
+    /* SPU_LLAR_BACKOFF / _PARK / _MULTI + SPU_CH_GENWAIT  the SPU worker
+     *     (spu_0001) polls eight workload counters in turn with GETLLARs; the
+     *     backoff (HS) sees that poll with MULTI and parks the thread on its
+     *     reservation, and blocked channel reads sleep on the CV generation
+     *     (inF1). Already the Android defaults (tablet: 15.9 -> 21.0 fps,
+     *     105.7 -> 101.3 C). Village fight, Mac, interleaved 2 x 2: 180/171%
+     *     -> 97/93% of a core, fps 29.93-29.97 in every run. */
+    setenv("SPU_LLAR_BACKOFF", "64", 0);
+    setenv("SPU_LLAR_PARK", "1", 0);
+    setenv("SPU_LLAR_MULTI", "1", 0);
+    setenv("SPU_CH_GENWAIT", "1", 0);
     /* Frame pacing (30 fps). The title prepares each frame with
      * cellGcmSetPrepareFlip, folds the returned buffer id into its frame-ready
      * label, flips it from its vblank handler every 2nd vblank with
