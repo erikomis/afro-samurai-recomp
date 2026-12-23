@@ -10,6 +10,13 @@
 #   BUILD_OWNER=name         shown to whoever finds the lock (default: $USER)
 #   BUILD_JOBS=n             parallel compiles (default 2)
 #   BUILD_ALLOW_FULL=1       allow rebuilding more than MAX_CHUNKS lifted chunks
+#   BUILD_SLOT_WAIT=1        wait for the shared build slot instead of refusing
+#   AFRO_BUILD_SLOT=0        skip the shared slot (no other port on this Mac)
+#
+# The shared slot, /Users/Shared/r1sweep/slot.lock, is the one the ports on
+# this Mac take around their compiles and heavy runs (Heavenly Sword's
+# tools/build_slot.sh): an atomic mkdir, owner line "<project> <what> <date>
+# pid <pid>", and only our own line is ever removed.
 #
 # Exit codes: 0 built, 1 build failed, 2 refused (nothing was started),
 # 99 stopped by the memory guard.
@@ -40,7 +47,11 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     rm -rf "$LOCK"; mkdir "$LOCK" || refuse "cannot take $LOCK"
 fi
 echo $$ > "$LOCK/pid"; echo "$OWNER" > "$LOCK/owner"
-trap 'rm -rf "$LOCK"' EXIT
+SLOT=/Users/Shared/r1sweep/slot.lock SLOT_MINE=
+release_slot() {
+    [ -n "$SLOT_MINE" ] && grep -qF "pid $$" "$SLOT/owner" 2>/dev/null && { rm -f "$SLOT/owner"; rmdir "$SLOT" 2>/dev/null; }
+}
+trap 'release_slot; rm -rf "$LOCK"' EXIT
 
 # ninja -n stops at CMake's glob re-check when the manifest is build.ninja, so
 # regenerate first and count against a copy under another name.
@@ -54,6 +65,16 @@ echo "build: $steps steps, $chunks lifted chunks, ${free_gb} GB free on disk"
 [ "$1" = "--check" ] && exit 0
 [ "$chunks" -gt $MAX_CHUNKS ] && [ -z "$BUILD_ALLOW_FULL" ] && \
     refuse "$chunks lifted chunks would rebuild. A target-wide flag or a reconfigure does this; fix that, or set BUILD_ALLOW_FULL=1"
+
+if [ "${AFRO_BUILD_SLOT:-1}" != 0 ]; then
+    mkdir -p "${SLOT:h}" 2>/dev/null
+    until mkdir "$SLOT" 2>/dev/null; do
+        [ -n "$BUILD_SLOT_WAIT" ] || refuse "shared build slot held by: $(cat "$SLOT/owner" 2>/dev/null)"
+        sleep 30
+    done
+    print -r -- "AfroSamurai build $chunks chunks ($OWNER) $(date) pid $$" > "$SLOT/owner"
+    SLOT_MINE=1
+fi
 
 log=$AFRO_ROOT/cache/build-last.log
 ninja -j$JOBS $EXE > "$log" 2>&1 &
