@@ -130,6 +130,8 @@ Afro's defaults differ from the other ports' from the first build:
 | SPU single-precision floats | checked helpers | native in round-toward-zero, exact (`SPU_FLOAT_RZ=1`) | `SPU_FLOAT_RZ=0` |
 | SPU approximate floats | | off (inF2 +5.3%, differs for extended-range values) | `SPU_APPROX_FLOAT=1` for the A/B |
 | UBOs and textures in separate descriptor sets | | off (inF2 +4-5%) | `VK_SET_SPLIT=1` for the A/B |
+| descriptor cache on a texture destroy | whole cache emptied (and, async, a wait on every batch) | only the sets naming that view (`VK_DC_EVICT=1`, from inF2/R1) | `VK_DC_EVICT=0` |
+| async batch submits | on the RSX thread | | `VK_SUBMIT_THREAD=1` for the A/B (inF2: RSX busy 92% -> 78%, +0 fps) |
 | marked busy-wait loops | spin | WFE armed on the polled line after 50 us (`tools/spin_waits.txt`, none marked yet) | `PPU_SPIN_WFE=0`, `PPU_SPIN_NAP_US` |
 
 The code is port/afro_heat.cpp (sessions, monitor thread "afro heat", ten

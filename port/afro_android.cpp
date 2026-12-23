@@ -391,6 +391,12 @@ void afro_android_setup(int* argc, char*** argv)
     /* GPU time of each frame's batches (timestamp queries, read without a
      * stall): the GPU part of the ADPF report (afro_heat.cpp). */
     set_default("PS3RECOMP_VK_GPU_TIME", "1");
+    /* [R1, inF2] a destroyed texture view evicts only the descriptor sets
+     * that name it, instead of the whole cache, which under async batching
+     * also forced a wait on every batch in flight. VK_SUBMIT_THREAD (async
+     * slot submits off the RSX thread; inF2: RSX busy 92% -> 78%, +0 fps)
+     * stays off until an A/B. */
+    set_default("VK_DC_EVICT", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
 
