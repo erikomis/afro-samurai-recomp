@@ -75,6 +75,7 @@ for s in $steps; do
         if [ ! -f "$AFRO_BUILD/build.ninja" ]; then
             cmake -S "$AFRO_ROOT/port" -B "$AFRO_BUILD" -G Ninja \
                   -DPS3RECOMP_DIR="$PS3RECOMP_DIR" -DRECOMP_DIR="$AFRO_RECOMP" \
+                  -DSPU_DIR="$AFRO_SPU" \
                   -DPython3_EXECUTABLE="$PY"
         fi
         "$here/build.sh" --check

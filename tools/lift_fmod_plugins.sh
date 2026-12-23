@@ -23,7 +23,7 @@
 # SPU_RELOC_OFF=1 at run time leaves the plugins to the interpreter again (A/B).
 set -e
 here=${0:A:h}; source "$here/env.sh"
-"$PY" - "$AFRO_ANALYSIS/spu" "$AFRO_ROOT/port/spu" "$PS3RECOMP_DIR/tools" <<'PYEOF'
+"$PY" - "$AFRO_ANALYSIS/spu" "$AFRO_SPU" "$PS3RECOMP_DIR/tools" <<'PYEOF'
 import glob, os, re, struct, subprocess, sys
 imgdir, spudir, kit = sys.argv[1:4]
 FIRST_IMAGE_ID = 40          # 1-20 EBOOT images, 21-22 jobs

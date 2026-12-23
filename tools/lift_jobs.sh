@@ -21,13 +21,12 @@ set -e
 here=${0:A:h}; source "$here/env.sh"
 # Bootstrap the known jobs directly from the disc executable.
 "$PY" "$here/extract_jobs.py" "$AFRO_EBOOT" -o "$AFRO_ROOT/cache/jobs"
-"$PY" - "$AFRO_ROOT" "$PS3RECOMP_DIR" <<'PYEOF'
+"$PY" - "$AFRO_ROOT" "$PS3RECOMP_DIR" "$AFRO_SPU" <<'PYEOF'
 import glob, os, re, subprocess, sys
-root, kit = sys.argv[1], sys.argv[2]
+root, kit, spu = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, f"{kit}/tools")
 from wrap_spu_elf import wrap
 FIRST_IMAGE_ID = 21   # the EBOOT's embedded SPU images are 1-20
-spu = f"{root}/port/spu"
 jobs = []
 for path in sorted(glob.glob(f"{root}/cache/jobs/spujob_*.bin")):
     fp = re.match(r"spujob_([0-9A-F]{16})_", os.path.basename(path)).group(1)

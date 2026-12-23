@@ -34,6 +34,8 @@ export AFRO_EBOOT_BIN=${AFRO_EBOOT_BIN:-$AFRO_GAME/EBOOT.BIN}
 export AFRO_ANALYSIS=${AFRO_ANALYSIS:-$AFRO_ROOT/analysis/$AFRO_TITLE_ID$_afro_sfx}
 export AFRO_RECOMP=${AFRO_RECOMP:-$AFRO_ROOT/recompiled/$AFRO_TITLE_ID$_afro_sfx}
 export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID$_afro_sfx}
+# The lifted SPU images and their registration TUs (never committed).
+export AFRO_SPU=${AFRO_SPU:-$AFRO_ROOT/port/spu$_afro_sfx}
 export AFRO_ISO_DIR=${AFRO_ISO_DIR:-$AFRO_ROOT/game_iso}
 export AFRO_MOUNT=${AFRO_MOUNT:-/Volumes/AFRO_SAMURAI}
 # Disc SELF (key_rev 0x0001, APP). tools/fetch_keys.py writes it here.

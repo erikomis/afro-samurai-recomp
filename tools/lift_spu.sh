@@ -21,7 +21,7 @@ set -e
 here=${0:A:h}
 source "$here/env.sh"
 
-SPU="$AFRO_ROOT/port/spu"
+SPU="$AFRO_SPU"
 IMG="$AFRO_ANALYSIS/spu"
 KIT="$PS3RECOMP_DIR/tools"
 

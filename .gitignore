@@ -49,6 +49,7 @@ cache/
 # Lifted SPU code and its workload table are derived from game code:
 # regenerate them with tools/rebuild.sh spu, never commit them.
 port/spu/
+port/spu-v20/
 
 # Firmware and keys
 fw/
