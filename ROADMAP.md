@@ -17,11 +17,12 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   the v20 lift), and skippable cutscenes (the game's own shot skip turned on
   for every shot: control at 60 s instead of 108 on New Game).
 - **Android (in progress):** the first APK runs on the Lenovo tablet at
-  about 25 fps in the village fight, 92 °C on average and near 100 at the
-  peak. Short of the goal (720p, a steady 30, cooler); the levers are tried
-  one by one on the tablet (docs/ANDROID.md).
-- **Next:** the tablet A/B of the switches waiting for it, then the
-  per-level sweep there; extra checkpoints, camera collision and jump
+  19-25 fps in the village fight (worst 5 s 13-18), 92 °C on average and
+  near 100 at the peak. The heat holds the big core at about half its clock.
+  Short of the goal (720p, a steady 30, cooler). Every env switch has now
+  been tried on the tablet; only `SPU_LLAR_MULTI=1` won (docs/ANDROID.md).
+- **Next:** less work per frame on Android (the RSX FIFO thread is about
+  75% of a core, then the SPU emulation), then the per-level sweep; extra checkpoints, camera collision and jump
   response on the Mac.
 
 Earlier status (2026-12-08):

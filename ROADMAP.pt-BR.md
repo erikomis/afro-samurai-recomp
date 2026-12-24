@@ -17,11 +17,14 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   recebido (no lift v20) e pular cenas (o pulo do próprio jogo ligado para
   todas as tomadas: controle em 60 s em vez de 108 no New Game).
 - **Android (em andamento):** o primeiro APK roda no tablet Lenovo a uns
-  25 fps na luta da vila, 92 °C em média e perto de 100 no pico. Ainda
-  longe da meta (720p, 30 estáveis, mais frio); as alavancas são testadas
-  uma a uma no tablet (docs/ANDROID.md).
-- **Próximo:** o A/B no tablet das chaves que estão esperando, depois a
-  varredura por fase lá; checkpoints extras, colisão da câmera e resposta
+  19-25 fps na luta da vila (pior trecho de 5 s entre 13 e 18), 92 °C em
+  média e perto de 100 no pico. O calor segura o núcleo grande em mais ou
+  menos metade do clock. Ainda longe da meta (720p, 30 estáveis, mais frio).
+  Todas as chaves já foram testadas no tablet; só `SPU_LLAR_MULTI=1` ganhou
+  (docs/ANDROID.md).
+- **Próximo:** menos trabalho por quadro no Android (a thread da RSX usa
+  uns 75% de um núcleo, depois vem a emulação dos SPUs), depois a varredura
+  por fase; checkpoints extras, colisão da câmera e resposta
   do pulo no Mac.
 
 Resumo anterior (08/12/2026):
