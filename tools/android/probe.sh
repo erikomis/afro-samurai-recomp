@@ -57,6 +57,12 @@ done
 on_dev "cat files/env.txt.probe-saved 2>/dev/null > files/env.txt; cat files/env.txt.new >> files/env.txt; rm files/env.txt.new"
 
 adb shell am force-stop $PKG
+# Other ports' games stopped too: one left in front keeps the surface and this
+# run measures nothing (R2's 2026-12-24 04:46 hold, inF2 still in front;
+# PES's run2.sh does the same). Keeps com.recomp.toolchain and non-recomp apps.
+for op in $(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' | grep -E 'recomp|erikomis' | grep -v toolchain | grep -vx "$PKG"); do
+    adb shell am force-stop $op
+done
 adb logcat -c
 adb logcat -v time > "$out/$label.logcat" 2>/dev/null &
 lc=$!
