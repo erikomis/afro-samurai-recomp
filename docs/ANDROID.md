@@ -178,6 +178,10 @@ off unless named):
 | dec1 | `AFRO_MALLOC_DECAY=1` | 24.18 | 16.73 | | 103.7 |
 | base4 | the defaults | 22.07 | 16.17 | 189 (73) | 102.9 |
 
+(rm2 to base4 ran back to back. R1 found on 2026-12-24 that this leaves
+the tablet capped: cpu7 held at 2.4 of 3.2 GHz, the battery at 42 °C. Since
+then probe.sh waits, without the lock, for the battery to be under 37 °C and
+cpu7's cap to be lifted.)
 base2 and base4 are the same settings and differ by 3 fps, so a single run
 cannot settle a 3 fps change: the tablet's heat when a run starts dominates.
 The register memo is safe (no mismatch) and is the one result worth a repeat:

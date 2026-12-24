@@ -35,6 +35,28 @@ label=${1:?label}; secs=${2:?seconds}; shift 2
 out=$AFRO_ROOT/cache/android-probe; mkdir -p "$out"
 snap=${PROBE_SNAP:-30}
 
+# Thermal gate (R1's finding, 2026-12-24, relayed by PES): back-to-back holds
+# leave the tablet capped (cpu7 scaling_max_freq 2400000 of 3206400, battery
+# 42 C) while the CPU sensor cools in seconds, so such runs are not comparable.
+# Wait, without the lock, for battery < 37.0 C and cpu7's cap lifted.
+# PROBE_THERMAL_GATE=0 skips it; it gives up after 40 min and runs anyway.
+gate_note="thermal gate off"
+if [ "${PROBE_THERMAL_GATE:-1}" = 1 ]; then
+    tg0=$(date +%s)
+    while :; do
+        bt=$(adb shell dumpsys battery 2>/dev/null | awk '/^ *temperature:/{print $2}')
+        fq=(${(f)"$(adb shell 'cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq /sys/devices/system/cpu/cpu7/cpufreq/cpuinfo_max_freq' 2>/dev/null | tr -d '\r')"})
+        if [ -n "$bt" ] && [ "$bt" -lt 370 ] && [ -n "${fq[1]:-}" ] && [ "${fq[1]}" = "${fq[2]:-}" ]; then
+            gate_note="thermal gate ok: battery ${bt} cpu7 cap ${fq[1]}"; break
+        fi
+        if (( $(date +%s) - tg0 >= 2400 )); then
+            gate_note="thermal gate GAVE UP after 40 min: battery ${bt:-?} cpu7 cap ${fq[1]:-?}/${fq[2]:-?} (throttled run)"; break
+        fi
+        echo "probe: thermal wait: battery ${bt:-?} cpu7 cap ${fq[1]:-?}/${fq[2]:-?} $(date +%T)"
+        sleep 60
+    done
+fi
+echo "probe: $gate_note $(date +%T)"
 afro_device_lock "probe $label ${secs}s" || exit 2
 trap afro_device_unlock EXIT; trap 'afro_device_unlock; exit 130' INT TERM
 adb shell run-as $PKG true 2>/dev/null || { print -u2 "probe: $PKG is not installed (tools/android/install.sh)"; exit 1; }
