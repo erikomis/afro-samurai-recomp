@@ -38,21 +38,27 @@ snap=${PROBE_SNAP:-30}
 # Thermal gate (R1's finding, 2026-12-24, relayed by PES): back-to-back holds
 # leave the tablet capped (cpu7 scaling_max_freq 2400000 of 3206400, battery
 # 42 C) while the CPU sensor cools in seconds, so such runs are not comparable.
-# Wait, without the lock, for battery < 37.0 C and cpu7's cap lifted.
-# PROBE_THERMAL_GATE=0 skips it; it gives up after 40 min and runs anyway.
+# R1 then saw the big cores (cpu2-4) capped at 2611200/2323200 of 3014400
+# with cpu7 at its max and ThermalStatus 0, and fps following the cap; so
+# every cpu is checked. Wait, without the lock, for: no cpu's
+# scaling_max_freq below its cpuinfo_max_freq, battery < 37.0 C and the
+# hottest CPU sensor < 55 C. PROBE_THERMAL_GATE=0 skips it; it gives up
+# after 40 min and runs anyway (the note says "throttled run").
 gate_note="thermal gate off"
 if [ "${PROBE_THERMAL_GATE:-1}" = 1 ]; then
     tg0=$(date +%s)
     while :; do
         bt=$(adb shell dumpsys battery 2>/dev/null | awk '/^ *temperature:/{print $2}')
-        fq=(${(f)"$(adb shell 'cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq /sys/devices/system/cpu/cpu7/cpufreq/cpuinfo_max_freq' 2>/dev/null | tr -d '\r')"})
-        if [ -n "$bt" ] && [ "$bt" -lt 370 ] && [ -n "${fq[1]:-}" ] && [ "${fq[1]}" = "${fq[2]:-}" ]; then
-            gate_note="thermal gate ok: battery ${bt} cpu7 cap ${fq[1]}"; break
+        caps=$(adb shell 'for c in /sys/devices/system/cpu/cpu[0-9]*; do m=$(cat $c/cpufreq/scaling_max_freq); x=$(cat $c/cpufreq/cpuinfo_max_freq); [ "$m" = "$x" ] || echo -n "${c##*/}:$m "; done; echo ok' 2>/dev/null | tr -d '\r')
+        ct=$(adb shell 'dumpsys thermalservice | sed -n "/Current temperatures from HAL/,/Current cooling devices/p"' 2>/dev/null | tr -d '\r' |
+             awk '/Temperature\{/ && /mName=CPU/ { v=$0; sub(/.*mValue=/, "", v); sub(/,.*/, "", v); if (m == "" || v+0 > m) m = v+0 } END { if (m != "") printf "%d", m }')
+        if [ -n "$bt" ] && [ "$bt" -lt 370 ] && [ "$caps" = ok ] && [ -n "$ct" ] && [ "$ct" -lt 55 ]; then
+            gate_note="thermal gate ok: battery ${bt} cpu ${ct}C no cap"; break
         fi
         if (( $(date +%s) - tg0 >= 2400 )); then
-            gate_note="thermal gate GAVE UP after 40 min: battery ${bt:-?} cpu7 cap ${fq[1]:-?}/${fq[2]:-?} (throttled run)"; break
+            gate_note="thermal gate GAVE UP after 40 min: battery ${bt:-?} cpu ${ct:-?}C caps ${caps:-?} (throttled run)"; break
         fi
-        echo "probe: thermal wait: battery ${bt:-?} cpu7 cap ${fq[1]:-?}/${fq[2]:-?} $(date +%T)"
+        echo "probe: thermal wait: battery ${bt:-?} cpu ${ct:-?}C caps ${caps:-?} $(date +%T)"
         sleep 60
     done
 fi
