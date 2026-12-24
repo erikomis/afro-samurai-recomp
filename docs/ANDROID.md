@@ -193,10 +193,30 @@ Mac first and changes nothing: FMOD still opens both of its cellAudio ports
 with 8 channels, and the game CPU over 30 s was 113/123% of a core without
 it and 96/123% with it (pairs a and b). It is off and left out of the tablet
 queue.
-Still in the queue for the next APK (built 2026-12-24, waiting for the
-tablet): `PS3_FRAMECLOCK_US=1000`,
-`VK_SUBMIT_THREAD=1` and `PS3_TIMER_SLACK_NS=500000` (the game sleeps for
-about 1 ms some 600-800 times a second).
+Morning group, 2026-12-24, a new APK (with the cutscene skip and the damage
+hook), each run behind the thermal gate ("capped" = the gate gave up after
+40 min and the run started hot):
+
+| run | change | fps mean | worst 5 s | CPU (RSX) | cpu7 MHz | max °C |
+|---|---|---|---|---|---|---|
+| rm1a | `PS3RECOMP_ENG_REGMEMO=1` (capped) | 16.95 | 11.59 | 208 (76) | 1543 | 80.8 |
+| base7 | the defaults | 21.43 | 15.31 | 219 (76) | 1642 | 99.5 |
+| rm1b | `PS3RECOMP_ENG_REGMEMO=1` (capped) | 20.32 | 13.09 | 204 (77) | 1657 | 97.2 |
+| base8 | the defaults (capped) | 21.14 | 13.02 | | 1663 | 102.1 |
+| fc1000 | `PS3_FRAMECLOCK_US=1000` | 20.00 | 14.45 | 203 (73) | 1761 | 99.1 |
+| sub1 | `VK_SUBMIT_THREAD=1` (capped) | 20.00 | 14.67 | 211 (76) | 1673 | 103.7 |
+| slack5 | `PS3_TIMER_SLACK_NS=500000` | 19.55 | 14.14 | | 2099 | 101.3 |
+| base9 | the defaults | 19.26 | 13.38 | 206 (78) | 1665 | 93.9 |
+
+None of them wins: the register memo lost both pairs, and the frame clock,
+the submit thread and the timer slack land within the defaults' spread. All
+stay off. With the slack, the game's short sleeps still run about 330 a
+second, but each overshoots to a mean of 1.49 ms. The defaults themselves
+read 19-21 fps this morning against 22-25 last evening: the big core
+averaged 1.6-1.7 GHz of its 3.2, and the battery barely got under 37 °C even
+after 40 min. So the switches are used up. What is left is cutting real
+work per frame: the RSX FIFO thread alone is about 75% of a core, and the
+SPU emulation is most of the rest.
 
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
