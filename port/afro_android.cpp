@@ -392,6 +392,13 @@ void afro_android_setup(int* argc, char*** argv)
      * workload counters in turn at 99.8% of the prime core; one line at a
      * time, the backoff never started. */
     set_default("SPU_LLAR_MULTI", "1");
+    /* PS3RECOMP_VK_HOST_ALLOC=2: the Adreno driver's host memory through the
+     * backend's callbacks, with a per-thread cache of freed blocks that never
+     * goes back to the kernel. The driver makes ~250k allocations a second in
+     * the village fight (=1 counts them), and the cache serves ~70%. Tablet,
+     * two interleaved pairs behind the thermal gate: 21.48/20.26 fps against
+     * 19.10/18.78 for the defaults (+10%), no error, native heap +33 MB. */
+    set_default("PS3RECOMP_VK_HOST_ALLOC", "2");
     set_default("SPU_CH_GENWAIT", "1");
     set_default("SPU_FLOAT_RZ", "1");
     /* GPU time of each frame's batches (timestamp queries, read without a

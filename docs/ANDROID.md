@@ -218,6 +218,28 @@ after 40 min. So the switches are used up. What is left is cutting real
 work per frame: the RSX FIFO thread alone is about 75% of a core, and the
 SPU emulation is most of the rest.
 
+Then a call-graph profile (perfg2): the RSX thread is 41% of the samples,
+and inside it about 20% is the Adreno driver's calloc/free during vkCmd*
+recording and vkResetCommandBuffer. About 4% is scudo handing pages back with
+madvise. `PS3RECOMP_VK_HOST_ALLOC` (toolkit) passes our own callbacks to the
+device and every command and descriptor pool. With `=1` they only count: the
+driver makes about 250,000 allocations a second (33k command scope, 220k
+object scope). With `=2` a per-thread cache of freed blocks up to 16 KB
+serves about 70% of them, and nothing goes back to the kernel:
+
+| run | change | fps mean | worst 5 s | CPU (RSX) | cpu7 MHz | max °C |
+|---|---|---|---|---|---|---|
+| ha1 | `VK_HOST_ALLOC=1` (counting, 150 s) | 16.59 | 11.17 | 191 (69) | 1478 | 92.4 |
+| ha2a | `VK_HOST_ALLOC=2` | 21.48 | 13.94 | 205 (75) | 1703 | 103.3 |
+| base10 | the defaults | 19.10 | 13.39 | | 1745 | 93.1 |
+| ha2b | `VK_HOST_ALLOC=2` | 20.26 | 13.79 | 208 (76) | 1673 | 94.7 |
+| base11 | the defaults | 18.78 | 14.20 | 207 (79) | 1846 | 95.5 |
+
+Both pairs win, by +2.4 and +1.5 fps (+10%), every run passed the thermal
+gate, there are no errors, and the native heap is 33 MB larger. It is now an
+Android default. The worst 5 s did not move: the drops come from somewhere
+else.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
