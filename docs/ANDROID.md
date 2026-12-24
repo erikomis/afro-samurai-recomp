@@ -168,10 +168,26 @@ Each group ran on one APK; numbers from different groups are not comparable.
 So far only `SPU_LLAR_MULTI=1` won (+32%) and became a default; the thread
 placements and the memos lost or ran hotter and stay off. The game is about
 25 fps at 92 °C on average, near 100 at the peak: still short of the goal.
-In the queue for the next APK: `PS3RECOMP_ENG_REGMEMO`,
-`RSX_TEX_DECODE_FAST`, `AFRO_MALLOC_DECAY=1`, `PS3_AUDIO_OUT_STEREO=1`
-(FMOD mixes 2 channels instead of 5.1 in its 8-channel port),
-`PS3_FRAMECLOCK_US=1000` and `VK_SUBMIT_THREAD=1`.
+Evening group, a new APK with the same defaults (the switches below are
+off unless named):
+
+| run | change | fps mean | worst 5 s | CPU (RSX) | max °C |
+|---|---|---|---|---|---|
+| rm2 | `PS3RECOMP_ENG_REGMEMO=2` (check mode, 150 s): 0 mismatches | 27.27 | 16.55 | 163 (59) | 101.3 |
+| opt1 | `ENG_REGMEMO=1` + `RSX_TEX_DECODE_FAST=1` | 23.98 | 16.89 | | 104.5 |
+| dec1 | `AFRO_MALLOC_DECAY=1` | 24.18 | 16.73 | | 103.7 |
+| base4 | the defaults | 22.07 | 16.17 | 189 (73) | 102.9 |
+
+base2 and base4 are the same settings and differ by 3 fps, so a single run
+cannot settle a 3 fps change: the tablet's heat when a run starts dominates.
+The register memo is safe (no mismatch) and is the one result worth a repeat:
+15% less CPU in a shorter run. Queued as interleaved pairs
+(memo, default, memo, default). `MALLOC_DECAY` and `TEX_DECODE_FAST` showed
+nothing and stay off.
+Still in the queue for the next APK: `PS3_AUDIO_OUT_STEREO=1` (FMOD mixes
+2 channels instead of 5.1 in its 8-channel port), `PS3_FRAMECLOCK_US=1000`,
+`VK_SUBMIT_THREAD=1` and `PS3_TIMER_SLACK_NS=500000` (the game sleeps for
+about 1 ms some 600-800 times a second).
 
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
