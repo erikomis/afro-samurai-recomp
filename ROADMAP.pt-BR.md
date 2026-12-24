@@ -21,7 +21,9 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   média e perto de 100 no pico. O calor segura o núcleo grande em mais ou
   menos metade do clock. Ainda longe da meta (720p, 30 estáveis, mais frio).
   Todas as chaves já foram testadas no tablet; só `SPU_LLAR_MULTI=1` ganhou
-  (docs/ANDROID.md).
+  (docs/ANDROID.md). O primeiro corte de trabalho por quadro ganhou:
+  `PS3RECOMP_VK_HOST_ALLOC=2`, um cache para as ~250 mil alocações de
+  memória por segundo do driver Vulkan, deu +10%.
 - **Próximo:** menos trabalho por quadro no Android (a thread da RSX usa
   uns 75% de um núcleo, depois vem a emulação dos SPUs), depois a varredura
   por fase; checkpoints extras, colisão da câmera e resposta

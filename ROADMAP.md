@@ -20,7 +20,9 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   19-25 fps in the village fight (worst 5 s 13-18), 92 °C on average and
   near 100 at the peak. The heat holds the big core at about half its clock.
   Short of the goal (720p, a steady 30, cooler). Every env switch has now
-  been tried on the tablet; only `SPU_LLAR_MULTI=1` won (docs/ANDROID.md).
+  been tried on the tablet; only `SPU_LLAR_MULTI=1` won. A first cut of
+  per-frame work did win: `PS3RECOMP_VK_HOST_ALLOC=2`, a cache for the Vulkan
+  driver's ~250k memory allocations a second, gave +10% (docs/ANDROID.md).
 - **Next:** less work per frame on Android (the RSX FIFO thread is about
   75% of a core, then the SPU emulation), then the per-level sweep; extra checkpoints, camera collision and jump
   response on the Mac.
