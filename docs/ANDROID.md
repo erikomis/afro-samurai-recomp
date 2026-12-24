@@ -184,8 +184,13 @@ The register memo is safe (no mismatch) and is the one result worth a repeat:
 15% less CPU in a shorter run. Queued as interleaved pairs
 (memo, default, memo, default). `MALLOC_DECAY` and `TEX_DECODE_FAST` showed
 nothing and stay off.
-Still in the queue for the next APK: `PS3_AUDIO_OUT_STEREO=1` (FMOD mixes
-2 channels instead of 5.1 in its 8-channel port), `PS3_FRAMECLOCK_US=1000`,
+`PS3_AUDIO_OUT_STEREO=1` (report only stereo to the game) was tried on the
+Mac first and changes nothing: FMOD still opens both of its cellAudio ports
+with 8 channels, and the game CPU over 30 s was 113/123% of a core without
+it and 96/123% with it (pairs a and b). It is off and left out of the tablet
+queue.
+Still in the queue for the next APK (built 2026-12-24, waiting for the
+tablet): `PS3_FRAMECLOCK_US=1000`,
 `VK_SUBMIT_THREAD=1` and `PS3_TIMER_SLACK_NS=500000` (the game sleeps for
 about 1 ms some 600-800 times a second).
 
