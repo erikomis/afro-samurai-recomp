@@ -300,6 +300,17 @@ frame, and the slot pool reset saves nothing. `VK_TARGET_POOL=4` is now an
 Android default (less CPU per frame is less heat, even where the fps gain
 is small). `VK_SLOT_POOL_RESET` stays off.
 
+A profile on that build (perfg4) still had `vkha_new`, the host allocator,
+at 6.4% of the RSX thread on its own, against 0.7% for `vkha_del`. Each
+allocation read the next link of the free list out of a cold freed block,
+and a refill from the depot walked 32 links while holding its lock. The free
+lists became stacks of pointers (toolkit wip 7ad36736): an allocation no
+longer touches the block it hands out, and a batch moves with one memcpy.
+In perfg5 `vkha_new` is at 0.7%. The driver now shows about 3% in memset,
+which is the driver zeroing the blocks itself (calloc used to hide that), so
+the net gain is about 3% of the RSX thread. The stress test (four threads
+allocating, four freeing across threads) is clean under TSan and ASan.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
