@@ -279,6 +279,27 @@ a second, and the pool serves 2048 of 2050) are within the control's
 spread. They stay off until longer runs decide. No run had a Vulkan error,
 and the screenshots of each are correct.
 
+Longer runs (600 s, period 6) then logged the FIFO thread's CPU time per
+frame in each half (`[ab]` lines; on Android the frame hook runs on the
+FIFO thread, "Thread-3", busy about 75%):
+
+| run | switch | on − off fps | FIFO CPU on / off ms per frame |
+|---|---|---|---|
+| ab_slr3 | `VK_SLOT_POOL_RESET=1` | +0.42 | (no timing yet) |
+| ab_tp3 | `VK_TARGET_POOL=4` | +0.33 | (no timing yet) |
+| ab_null3 | nothing | −0.30 | (no timing yet) |
+| ab_slr4 | `VK_SLOT_POOL_RESET=1` | +0.47 | 37.04 / 37.90 (−2.3%) |
+| ab_tp4 | `VK_TARGET_POOL=4` | +0.38 | 34.48 / 37.10 (−7.1%) |
+| ab_tpslr | both | +0.93 | 38.93 / 41.96 (−7.2%) |
+| ab_null4 | nothing | +0.30 | 37.18 / 38.26 (−2.8%) |
+
+The null control leans −2.8%: the pad script repeats every 12 s, which is
+exactly one on/off cycle at a period of 6 s, so later runs use a period of
+5. Against it the target pool saves about 4% of the FIFO thread's CPU per
+frame, and the slot pool reset saves nothing. `VK_TARGET_POOL=4` is now an
+Android default (less CPU per frame is less heat, even where the fps gain
+is small). `VK_SLOT_POOL_RESET` stays off.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's

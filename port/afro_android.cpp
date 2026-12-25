@@ -405,6 +405,14 @@ void afro_android_setup(int* argc, char*** argv)
      * village fight, so both halves share the heat): +1.81 and +1.14 fps
      * (paired +1.50/+1.30) against a null control of +0.40/-1.03. */
     set_default("PS3RECOMP_ENG_PLAN_LAYOUT", "1");
+    /* A released colour target's image, memory and view are reused by the next
+     * target of that format and size: the village fight redeclares one
+     * address as 2560x720 and 1280x720 every frame (60 creates a second,
+     * vkAllocateMemory ~4% of the RSX thread). In-run A/B, 600 s: the FIFO
+     * thread's CPU per frame -7.1% against the null control's -2.8% (the pad
+     * script's 12 s cycle met the 6 s period), fps +0.3-0.8 in four runs; no
+     * Vulkan error, screenshots correct. Less CPU per frame is less heat. */
+    set_default("VK_TARGET_POOL", "4");
     set_default("SPU_CH_GENWAIT", "1");
     set_default("SPU_FLOAT_RZ", "1");
     /* GPU time of each frame's batches (timestamp queries, read without a
