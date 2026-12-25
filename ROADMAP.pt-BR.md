@@ -24,6 +24,12 @@ vem a seguir. Mesma organização dos roadmaps do inFAMOUS 2 e dos Resistance.
   (docs/ANDROID.md). O primeiro corte de trabalho por quadro ganhou:
   `PS3RECOMP_VK_HOST_ALLOC=2`, um cache para as ~250 mil alocações de
   memória por segundo do driver Vulkan, deu +10%.
+  Com o tablet quente demais para comparar uma execução com outra, as
+  chaves agora são medidas dentro da mesma execução (`PS3RECOMP_AB_PERIOD`:
+  liga e desliga a cada poucos segundos, contra um controle sem nada).
+  Mais duas viraram padrão: a busca de vértices decodifica só os atributos
+  que o shader lê (+1,1 a +1,8 fps), e os render targets liberados são
+  reaproveitados (-4% de CPU por quadro na thread do FIFO).
 - **Próximo:** menos trabalho por quadro no Android (a thread da RSX usa
   uns 75% de um núcleo, depois vem a emulação dos SPUs), depois a varredura
   por fase; checkpoints extras, colisão da câmera e resposta

@@ -23,6 +23,12 @@ comes next. Same layout as the inFAMOUS 2 and Resistance roadmaps.
   been tried on the tablet; only `SPU_LLAR_MULTI=1` won. A first cut of
   per-frame work did win: `PS3RECOMP_VK_HOST_ALLOC=2`, a cache for the Vulkan
   driver's ~250k memory allocations a second, gave +10% (docs/ANDROID.md).
+  With the tablet too hot for A/B between runs, switches are now measured
+  inside one run (`PS3RECOMP_AB_PERIOD`: on and off every few seconds,
+  against a null control). Two more became defaults: the vertex fetch plan
+  decodes only the attributes the program reads (+1.1 to +1.8 fps), and
+  released colour targets are reused (-4% of the FIFO thread's CPU per
+  frame).
 - **Next:** less work per frame on Android (the RSX FIFO thread is about
   75% of a core, then the SPU emulation), then the per-level sweep; extra checkpoints, camera collision and jump
   response on the Mac.
