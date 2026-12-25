@@ -240,6 +240,45 @@ gate, there are no errors, and the native heap is 33 MB larger. It is now an
 Android default. The worst 5 s did not move: the drops come from somewhere
 else.
 
+In the evening the A/B between runs stopped working. With the tablet
+charging, the battery stayed at 38-41 °C after a 40 min wait. The gate, which
+now checks every cpu's cap and a CPU sensor under 55 °C, gave up on three of
+four runs, and the big cores ran capped at 1.9-2.6 GHz. Runs of the same
+build read 14.8 to 23.6 fps. The second depot-allocator pair (hd2a/ha0a,
+hd2b/ha0b) is void for that reason.
+
+So the switches now alternate inside one run. With
+`PS3RECOMP_AB_PERIOD=10` (toolkit, `libs/video/rsx_ab.h`) every switch that
+asks `rsx_ab_on()` is on for 10 s and off for the next 10 s, and each
+`[RSX FPS]` line carries `ab=1`, `ab=0` or `ab=-`. Both halves see the same
+heat, clock and scene. A run with no switch set is the control. Village
+fight, 300 s, first 100 samples dropped:
+
+| run | switch | on fps | off fps | on − off (paired blocks) |
+|---|---|---|---|---|
+| ab_slr | `VK_SLOT_POOL_RESET=1` | 21.17 | 19.32 | +1.85 (+2.02) |
+| ab_slr2 | `VK_SLOT_POOL_RESET=1` | 22.01 | 21.73 | +0.28 (+0.16) |
+| ab_tp | `VK_TARGET_POOL=4` | 15.97 | 15.40 | +0.56 (+0.50) |
+| ab_tp2 | `VK_TARGET_POOL=4` | 21.59 | 20.76 | +0.83 (+0.64) |
+| ab_pl | `PS3RECOMP_ENG_PLAN_LAYOUT=1` | 23.51 | 21.71 | +1.81 (+1.50) |
+| ab_pl2 | `PS3RECOMP_ENG_PLAN_LAYOUT=1` | 20.43 | 19.29 | +1.14 (+1.30) |
+| ab_both | slot pool reset + plan layout | 17.40 | 16.43 | +0.98 (+0.77) |
+| ab_null | nothing | 20.85 | 20.45 | +0.40 (+0.59) |
+| ab_null2 | nothing | 18.93 | 19.96 | −1.03 (−1.01) |
+
+The control moves by about ±1 fps, so only a switch that clears it in
+every run counts. The plan layout does: the fetch plan decodes only the
+attributes the vertex program reads, and the vertices are the same
+(`tests/test_vertex_fetch_plan_layout.c`). It is now an Android default.
+
+`VK_SLOT_POOL_RESET` (each async batch slot's commands are reset on a
+worker after its fence, not by vkResetCommandBuffer on the RSX thread) and
+`VK_TARGET_POOL` (a released colour target's image is reused; the fight
+switches one address between 2560x720 and 1280x720 every frame, 60 creates
+a second, and the pool serves 2048 of 2050) are within the control's
+spread. They stay off until longer runs decide. No run had a Vulkan error,
+and the screenshots of each are correct.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's

@@ -399,6 +399,12 @@ void afro_android_setup(int* argc, char*** argv)
      * two interleaved pairs behind the thermal gate: 21.48/20.26 fps against
      * 19.10/18.78 for the defaults (+10%), no error, native heap +33 MB. */
     set_default("PS3RECOMP_VK_HOST_ALLOC", "2");
+    /* The draw's fetch plan decodes only the attributes its vertex program
+     * reads (tests/test_vertex_fetch_plan_layout.c: same vertices). In-run
+     * A/B on the tablet (PS3RECOMP_AB_PERIOD=10, on/off every 10 s in the
+     * village fight, so both halves share the heat): +1.81 and +1.14 fps
+     * (paired +1.50/+1.30) against a null control of +0.40/-1.03. */
+    set_default("PS3RECOMP_ENG_PLAN_LAYOUT", "1");
     set_default("SPU_CH_GENWAIT", "1");
     set_default("SPU_FLOAT_RZ", "1");
     /* GPU time of each frame's batches (timestamp queries, read without a
