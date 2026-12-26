@@ -339,6 +339,30 @@ The present profile in the fight (pp1, 240 s, `VK_PRESENT_PROF=1`): about
 44 ms a frame, no wait on GPU fences, and 16 ms of GPU time a frame. The GPU
 is not the limit at 720p; the FIFO thread's CPU is.
 
+Night of 2026-12-25/26, each run alternating only the switch named in
+`PS3RECOMP_AB_KNOB`, period 5, 600 s:
+
+| run | alternates | on − off fps (paired, t) | FIFO CPU on / off ms per frame |
+|---|---|---|---|
+| ab_sq | `VK_SUBMIT_THREAD=1` | −0.37 (t −1.2) | 29.11 / 28.35 (+2.7%) |
+| ab_null6 | nothing (`none`) | +0.39 (t 1.2) | 29.58 / 30.73 (−3.7%) |
+| ab_lazy2 | `PS3RECOMP_ENG_VCACHE_LAZY=1` | +0.55 (t 1.8) | 29.65 / 31.11 (−4.7%) |
+| ab_def | plan layout + target pool + marker age (the defaults) | +1.18 (t 3.2) | 28.54 / 31.36 (−9.0%) |
+
+The true null puts the noise at about ±0.4 fps and ±4% of the FIFO thread's
+CPU. The three defaults together clear it; the submit thread and the lazy
+first sighting do not, and stay off. With the defaults the fight runs about
+23 fps on a hot tablet (99 °C, the big cores held at 2323 of 3010 MHz).
+
+`PS3RECOMP_VK_DIRECT_PRESENT=1` alternated with read-back presents (ab_dp)
+read +1.16 fps for the first 400 s, then the GPU faulted (Adreno-GSL
+`log_gpu_snapshot`, every submit failing from then on) and the picture froze
+for the rest of the run. Not usable as it is. Whether the fault comes from
+switching between the two present paths or from direct presents themselves is
+the next run, beside the present thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`,
+which the Resistance port uses on this tablet). Both take the 6.3 ms a frame
+the FIFO thread waits for the read-back copy off that thread.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
