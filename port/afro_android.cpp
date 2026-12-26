@@ -29,7 +29,7 @@
  *   <root>/vfs/{PS3_DISC.SFB,PS3_GAME}             the disc VFS, symlinks only
  *   <root>/rpcs3/dev_hdd0/home/00000001/savedata   saves
  *   <root>/rpcs3/dev_hdd1/cache                    the title's cache partition
- *   <root>/cache/{spirv,pipeguard}, cache/vk_pipelines.bin
+ *   <root>/cache/{spirv,pipeguard}, cache/vk_pipelines2.bin
  *   <root>/log/boot-last.log                       all of stdout/stderr (also logcat, tag AfroSamurai)
  *
  * tools/android/push_data.sh fills in the inputs from the Mac. */
@@ -305,7 +305,14 @@ void afro_android_setup(int* argc, char*** argv)
     /* Adreno's shader compiler can crash in vkCreateGraphicsPipelines: the
      * pair that killed a run is skipped on the next one (rsx_vulkan_backend.c). */
     set_default("PS3RECOMP_VK_PIPE_GUARD", r + "/cache/pipeguard");
-    set_default("PS3RECOMP_VK_PIPELINE_CACHE", r + "/cache/vk_pipelines.bin");
+    /* vk_pipelines2.bin: until toolkit 9b4df321 a run kept saving the pipeline
+     * cache after the GPU was lost, and that blob made every later run lose
+     * the device too (2026-12-26: pc1/pc2 clean for 900 s without it, pc3
+     * faulted at 417 s with it restored). A new name drops what older builds
+     * left; the old file goes. */
+    unlink((r + "/cache/vk_pipelines.bin").c_str());
+    unlink((r + "/cache/vk_pipelines.bin.tmp").c_str());
+    set_default("PS3RECOMP_VK_PIPELINE_CACHE", r + "/cache/vk_pipelines2.bin");
     /* FFmpeg for PAMF movies, in the APK beside libmain.so when the build had
      * it (package_apk.sh); dlopen finds it by name there. Afro's movies seen
      * so far are Bink, which the game's own lifted code decodes. */

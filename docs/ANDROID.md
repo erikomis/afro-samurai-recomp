@@ -63,7 +63,7 @@ Everything lives in the app's internal storage (`files/`), as on HS:
     rpcs3/{overlay.ini,input.toml}      optional (push_data.sh settings)
     dev_flash/                          optional: RPCS3's firmware tree
     vfs/                                symlinks into disc/, made by the app
-    cache/{spirv,pipeguard}, cache/vk_pipelines.bin
+    cache/{spirv,pipeguard}, cache/vk_pipelines2.bin
     env.txt, log/
 
 ## How to build (when it is time)
@@ -362,6 +362,33 @@ switching between the two present paths or from direct presents themselves is
 the next run, beside the present thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`,
 which the Resistance port uses on this tablet). Both take the 6.3 ms a frame
 the FIFO thread waits for the read-back copy off that thread.
+
+### 2026-12-26: the GPU faults, and the two causes found
+
+From that ab_dp fault on, nearly every run with the defaults lost the device
+2 to 10 minutes in, direct present or not (8 runs of 8; none in the 60+ runs
+before it). Two causes:
+
+- **A poisoned pipeline cache.** The run that lost the device kept saving
+  `vk_pipelines.bin` afterwards, and every later run loaded it. pc1 and pc2
+  (900 s each, no cache, then the fresh one) ran clean at 23.9 and 24.2 fps;
+  pc3, the same build with the old blob restored, faulted at 417 s. Toolkit
+  9b4df321 stops the saves after the first `VK_ERROR_DEVICE_LOST`; the port
+  now keeps the cache as `vk_pipelines2.bin` and deletes the old file.
+- **Deferred releases freed under a batch still on the GPU** (toolkit
+  d61a6912, from an audit of the present path). With async batch slots,
+  `vk_eb_wait_inflight` ages every queued release by the slot count, also
+  those the batch still being recorded names; once that batch was submitted
+  they were old enough, and the next `vk_eng_vbuf_create` overwrote vertex
+  ranges and indices the GPU had not drawn yet. A read-back present's copy
+  wait hid it for a frame's last batch; a direct present does not wait.
+  Releases now also need proof that their own batch finished
+  (`VK_DQ_BATCH_DONE=0` restores the old rule).
+
+`PS3RECOMP_VK_HANG_TRACE=1|2` logs submits that block, fence waits past 2 s
+and, at the first failed submit, the draws of every batch slot. At the faults
+the batch in flight was the frame's bloom chain (1280x720 with two targets,
+then 320x180, 160x90 and 80x45, then the composites).
 
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
