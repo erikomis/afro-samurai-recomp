@@ -413,6 +413,14 @@ void afro_android_setup(int* argc, char*** argv)
      * script's 12 s cycle met the 6 s period), fps +0.3-0.8 in four runs; no
      * Vulkan error, screenshots correct. Less CPU per frame is less heat. */
     set_default("VK_TARGET_POOL", "4");
+    /* The vertex cache drops a first-sighting marker (a draw seen once, no
+     * vertices kept) after 4 frames instead of 60. Ring-buffer geometry has a
+     * new address every frame; its markers filled the 8192-slot table and
+     * the trim emptied it, real entries too. In-run A/B, 600 s, period 5:
+     * fps +1.27 (paired, t 3.7), the FIFO thread's CPU per frame -8.2%
+     * against the null control's +0.4%; no Vulkan error, screenshots
+     * correct. */
+    set_default("PS3RECOMP_ENG_VCACHE_MARKER_AGE", "4");
     set_default("SPU_CH_GENWAIT", "1");
     set_default("SPU_FLOAT_RZ", "1");
     /* GPU time of each frame's batches (timestamp queries, read without a

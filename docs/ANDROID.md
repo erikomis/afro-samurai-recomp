@@ -311,6 +311,34 @@ which is the driver zeroing the blocks itself (calloc used to hide that), so
 the net gain is about 3% of the RSX thread. The stress test (four threads
 allocating, four freeing across threads) is clean under TSan and ASan.
 
+Evening of 2026-12-25, period 5, 600 s each, the vertex cache stats on:
+
+| run | switch | on − off fps (paired, t) | FIFO CPU on / off ms per frame |
+|---|---|---|---|
+| ab_vcm | `PS3RECOMP_ENG_VCACHE_MARKER_AGE=4` | +1.27 (t 3.7) | 32.10 / 34.96 (−8.2%) |
+| ab_lazy | `PS3RECOMP_ENG_VCACHE_LAZY=1` | +0.56 (t 1.6) | 31.94 / 32.82 (−2.7%) |
+| ab_null5 | nothing | +0.06 (t 0.2) | 32.26 / 32.11 (+0.4%) |
+
+The village fight makes 15-48 vertex-cache epochs a frame (references,
+labels and drains) and rehashes 5,000 pages (about 20 MB) a frame. Ring-buffer
+geometry has a new address every frame, and its first-sighting markers
+filled the 8192-slot table, so the trim emptied the whole cache 14-17 times
+in 300 frames. With markers aged out after 4 frames it empties 4-5 times.
+`PS3RECOMP_ENG_VCACHE_MARKER_AGE=4` is now an Android default; screenshots
+correct, no Vulkan error. The lazy first sighting (the content is hashed only
+when a signature comes back) is not yet clear of the noise.
+
+These runs, and the ones above, also alternated the switches that were
+already defaults (plan layout, target pool), because every switch asked the
+same A/B clock, so the "null" control was really those defaults' A/B. The
+differences between runs still hold, but each run should alternate one
+thing: `PS3RECOMP_AB_KNOB=<name>[,..]` (toolkit wip 4b57af6f) names the
+switches that alternate, and `PS3RECOMP_AB_KNOB=none` is a true null.
+
+The present profile in the fight (pp1, 240 s, `VK_PRESENT_PROF=1`): about
+44 ms a frame, no wait on GPU fences, and 16 ms of GPU time a frame. The GPU
+is not the limit at 720p; the FIFO thread's CPU is.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
