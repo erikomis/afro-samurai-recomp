@@ -36,6 +36,16 @@
  *                             (the other ports' setup);
  *                           off: no session, default slack.
  *                           AFRO_ADPF_ALL=1 is the old spelling of critical.
+ *                           A worker joins its session after 2 s alive
+ *                           (kProbationNs): the job-list helpers that live for
+ *                           one list never enter, and the monitor thread
+ *                           updates the membership at most once a second.
+ *   AFRO_ADPF_ACTUAL=late   as the default, but a frame that took over 110%
+ *                           of the target reports its wall time: at 24 fps
+ *                           the busier thread's CPU time (about 32 ms) reads
+ *                           as inside a 33.3 ms target and the session never
+ *                           asks for more. Off by default: more clock is more
+ *                           heat on a device that is already throttled.
  *   AFRO_LOAD_HINTS=0       no notifyWorkloadSpike/Reset (API 36) around
  *                           loads. A load is a present gap over 300 ms; it
  *                           ends after 10 presents under 100 ms apart.
@@ -170,7 +180,17 @@ struct Api {
     int (*notifyWorkloadReset)(Sess*, bool, bool, const char*);          /* 36 */
 };
 
-constexpr int kMaxTids = 32;
+constexpr int kMaxTids = 64;
+/* A worker is a session member once it has lived this long. Afro's SPURS job
+ * lists start up to three helper threads each and drop them when the list is
+ * done (SPURS_JC_JOBLIST_PAR=4, 300-550 threads a second in the fight): as
+ * members, every one made the list dirty twice, a setThreads call to the
+ * system on about every frame (21592 reached the power HAL in the 900 s of
+ * pc2), 2137 of them refused because the thread had already ended
+ * ("setThreads: failed: Tid... doesn't belong to the calling application"). */
+constexpr int64_t kProbationNs = 2000000000LL;
+constexpr int kPendMax = 2048;
+struct Pending { int32_t tid; int64_t t_ns; };
 
 /* One session: its threads, created on the first report. */
 struct Group {
@@ -180,6 +200,7 @@ struct Group {
     Sess* sess;
     bool failed, dirty;
     int64_t target_ns;
+    unsigned set_calls, set_refused;
 };
 
 std::mutex s_mu;
@@ -190,6 +211,10 @@ Group s_crit = { "critical" }, s_help = { "helpers" };
 int64_t s_rate_ns, s_last_report_ns, s_pending_max_ns;
 enum { HELP_EFFICIENT, HELP_CRITICAL, HELP_OFF } s_help_mode = HELP_EFFICIENT;
 bool s_help_mode_read;
+/* Workers on probation, oldest first (a ring). */
+Pending s_pend[kPendMax];
+unsigned s_pend_head, s_pend_n;
+bool s_actual_late;
 /* The main PPU thread's CPU clock, and its reading at the last frame. */
 clockid_t s_main_clock, s_rsx_clock;
 bool s_main_clock_ok, s_rsx_clock_ok, s_actual_wall, s_actual_main, s_wd2 = true;
@@ -208,14 +233,44 @@ void read_help_mode()
     else s_help_mode = HELP_EFFICIENT;
 }
 
+bool alive(int32_t tid)
+{
+    return syscall(SYS_tgkill, getpid(), (pid_t)tid, 0) == 0;
+}
+
 void prune(Group& g)
 {
-    const pid_t pid = getpid();
     int keep = 0;
     for (int i = 0; i < g.ntids; i++)
-        if (syscall(SYS_tgkill, pid, (pid_t)g.tids[i], 0) == 0) g.tids[keep++] = g.tids[i];
+        if (alive(g.tids[i])) g.tids[keep++] = g.tids[i];
     if (keep != g.ntids) g.dirty = true;
     g.ntids = keep;
+}
+
+void drop(Group& g, int32_t tid)
+{
+    for (int i = 0; i < g.ntids; i++)
+        if (g.tids[i] == tid) {
+            g.tids[i] = g.tids[--g.ntids];
+            g.dirty = true;
+            return;
+        }
+}
+
+/* A worker starts its probation. A full ring loses its oldest entry: only a
+ * burst of over kPendMax thread starts inside the probation does that. */
+void pend(int32_t tid, int64_t now)
+{
+    if (s_pend_n == kPendMax) { s_pend_head = (s_pend_head + 1) % kPendMax; s_pend_n--; }
+    s_pend[(s_pend_head + s_pend_n++) % kPendMax] = Pending{ tid, now };
+}
+
+void unpend(int32_t tid)
+{
+    for (unsigned i = 0; i < s_pend_n; i++) {
+        Pending& p = s_pend[(s_pend_head + i) % kPendMax];
+        if (p.tid == tid) p.tid = 0;
+    }
 }
 
 void add(Group& g, int32_t tid)
@@ -242,6 +297,7 @@ void init_locked()
     read_help_mode();
     s_actual_wall = env_is("AFRO_ADPF_ACTUAL", "wall");
     s_actual_main = env_is("AFRO_ADPF_ACTUAL", "main");
+    s_actual_late = env_is("AFRO_ADPF_ACTUAL", "late");
     s_wd2 = !env_off("AFRO_ADPF_WD2");
     if (env_off("AFRO_ADPF")) { fprintf(stderr, "[adpf] off (AFRO_ADPF)\n"); return; }
     void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
@@ -280,7 +336,9 @@ void init_locked()
     if (!s_wd) s_wd2 = false;
     fprintf(stderr, "[adpf] actual = %s, report%s, helpers %s, load hints %s\n",
             s_actual_wall || !s_main_clock_ok ? "wall time between presents"
-            : s_actual_main ? "main PPU thread CPU time" : "busier of main PPU / RSX FIFO CPU time",
+            : s_actual_main ? "main PPU thread CPU time"
+            : s_actual_late ? "busier of main PPU / RSX FIFO CPU time, wall time for a late frame"
+            : "busier of main PPU / RSX FIFO CPU time",
             s_wd2 ? (rsx_vk_gpu_frame_ns ? "ActualWorkDuration2 (cpu, gpu from timestamps)"
                                          : "ActualWorkDuration2 (cpu, gpu 0)") : "ActualWorkDuration",
             s_help_mode == HELP_EFFICIENT ? (s_api.setPreferPowerEfficiency ? "power-efficient session"
@@ -289,12 +347,13 @@ void init_locked()
             s_api.notifyWorkloadSpike ? "yes" : "no (API < 36)");
 }
 
-/* Create the session, or give it its current threads. */
+/* Create the session and keep its target. Its threads after that are the
+ * monitor's work (sync_threads): once a second, not on every frame. */
 bool ensure(Group& g, int64_t target_ns)
 {
     if (g.failed || !s_mgr) return false;
-    prune(g);
     if (!g.sess) {
+        prune(g);   /* createSession refuses a list with an ended thread */
         if (g.ntids <= 0) return false;
         g.sess = s_api.createSession(s_mgr, g.tids, (size_t)g.ntids, target_ns);
         if (!g.sess) {
@@ -308,11 +367,6 @@ bool ensure(Group& g, int64_t target_ns)
             s_api.setPreferPowerEfficiency(g.sess, true);
         fprintf(stderr, "[adpf] %s session: %d threads, target %.1f ms%s\n", g.name, g.ntids,
                 target_ns / 1e6, &g == &s_help ? ", prefers power efficiency" : "");
-    } else if (g.dirty && s_api.setThreads && g.ntids > 0) {
-        pid_t pids[kMaxTids];
-        for (int i = 0; i < g.ntids; i++) pids[i] = g.tids[i];
-        s_api.setThreads(g.sess, pids, (size_t)g.ntids);
-        g.dirty = false;
     }
     if (target_ns != g.target_ns) {
         const int rc = s_api.updateTargetWorkDuration(g.sess, target_ns);
@@ -320,6 +374,39 @@ bool ensure(Group& g, int64_t target_ns)
         g.target_ns = target_ns;
     }
     return true;
+}
+
+/* Once a second, from the monitor thread, under s_mu: workers past their
+ * probation join the helpers, ended threads leave, and a session whose list
+ * changed is told (setThreads, API 34: a call into the system, so never on
+ * the frame's own threads and never more than once a second). The system
+ * refuses the whole list when one thread ended since the check above; the
+ * list stays dirty and the next pass sends it again. */
+void sync_threads(int64_t now)
+{
+    if (s_down) return;
+    while (s_pend_n && now - s_pend[s_pend_head].t_ns >= kProbationNs) {
+        const int32_t tid = s_pend[s_pend_head].tid;
+        s_pend_head = (s_pend_head + 1) % kPendMax;
+        s_pend_n--;
+        if (tid > 0 && alive(tid)) {
+            bool crit = false;
+            for (int i = 0; i < s_crit.ntids; i++) crit |= s_crit.tids[i] == tid;
+            if (!crit) add(s_help_mode == HELP_CRITICAL ? s_crit : s_help, tid);
+        }
+    }
+    for (Group* g : { &s_crit, &s_help }) {
+        prune(*g);
+        if (!g->sess || !g->dirty || !s_api.setThreads || g->ntids <= 0) continue;
+        pid_t pids[kMaxTids];
+        for (int i = 0; i < g->ntids; i++) pids[i] = g->tids[i];
+        const int rc = s_api.setThreads(g->sess, pids, (size_t)g->ntids);
+        g->set_calls++;
+        if (rc == 0) { g->dirty = false; continue; }
+        if (g->set_refused++ < 4)
+            fprintf(stderr, "[adpf] %s: setThreads refused (%d, %d threads), sent again in 1 s\n",
+                    g->name, rc, g->ntids);
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -680,6 +767,13 @@ void* monitor(void*)
         }
 
         if (++tick % 10) continue;   /* once a second from here */
+        { std::lock_guard<std::mutex> lk(s_mu); sync_threads(now); }
+        if (tick % 600 == 0) {
+            std::lock_guard<std::mutex> lk(s_mu);
+            fprintf(stderr, "[adpf] threads: critical %d, helpers %d, on probation %u | setThreads %u+%u (refused %u+%u)\n",
+                    s_crit.ntids, s_help.ntids, s_pend_n, s_crit.set_calls, s_help.set_calls,
+                    s_crit.set_refused, s_help.set_refused);
+        }
         if (tick % 20 == 0) pl_sweep();
         if (s_schedstat && tick % 100 == 0) schedstat_report(10.0);
         const uint32_t p = s_presents.load();
@@ -735,7 +829,14 @@ extern "C" void ps3_android_adpf_register_thread(int32_t tid)
     std::lock_guard<std::mutex> lk(s_mu);
     read_help_mode();
     if (s_down) return;
-    if (s_help_mode == HELP_CRITICAL) { add(s_crit, tid); return; }
+    if (s_help_mode == HELP_CRITICAL) {
+        /* The whole-process session of the other ports: the same probation,
+         * a short-lived thread is no better a member there. The main and
+         * RSX threads are added by their own hooks. */
+        for (int i = 0; i < s_crit.ntids; i++) if (s_crit.tids[i] == tid) return;
+        pend(tid, mono_ns());
+        return;
+    }
     /* The main PPU thread passes here too (main.cpp): it stays critical. */
     for (int i = 0; i < s_crit.ntids; i++)
         if (s_crit.tids[i] == tid) {
@@ -745,7 +846,7 @@ extern "C" void ps3_android_adpf_register_thread(int32_t tid)
     /* Not on the frame's critical path: Android's default slack (50 us) back,
      * so their sleeps and timed waits coalesce. */
     if (tid == (int32_t)syscall(SYS_gettid)) prctl(PR_SET_TIMERSLACK, 0UL, 0, 0, 0);
-    if (s_help_mode == HELP_EFFICIENT) add(s_help, tid);
+    if (s_help_mode == HELP_EFFICIENT) pend(tid, mono_ns());
 }
 
 /* Once per presented frame (main.cpp's present_guest_frame): the frame budget
@@ -792,6 +893,8 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
     const int64_t start = s_frame_start_ns;
     s_frame_start_ns = now;
     int64_t actual = s_actual_wall || !s_main_clock_ok ? wall_ns : cpu_ns;
+    /* AFRO_ADPF_ACTUAL=late: a frame that missed its slot was not waiting. */
+    if (s_actual_late && wall_ns > target_ns + target_ns / 10 && wall_ns > actual) actual = wall_ns;
     if (actual <= 0 || !start) return;   /* the first frame */
 
     const int64_t target = (int64_t)(target_ns * s_ease);
@@ -866,11 +969,18 @@ extern "C" void afro_android_main_thread(void)
     pl_note(PK_MAIN);
     std::lock_guard<std::mutex> lk(s_mu);
     s_main_clock_ok = pthread_getcpuclockid(pthread_self(), &s_main_clock) == 0;
-    add(s_crit, (int32_t)syscall(SYS_gettid));
+    const int32_t tid = (int32_t)syscall(SYS_gettid);
+    add(s_crit, tid);
+    drop(s_help, tid);
+    unpend(tid);
 }
 
 /* The RSX FIFO thread, which runs the frame clock: the one thread that needs
- * microsecond sleeps (1 us timer slack), and in the critical session. */
+ * microsecond sleeps (1 us timer slack), and in the critical session. It is a
+ * CreateThread thread, so the toolkit's trampoline has already passed it
+ * through ps3_android_adpf_register_thread as a worker: until 2026-12-26 that
+ * left the busiest thread of the frame in the power-efficient helpers session
+ * as well (first in every list of pc2's setThreads lines). */
 extern "C" void afro_android_rsx_thread(void)
 {
     prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
@@ -880,4 +990,6 @@ extern "C" void afro_android_rsx_thread(void)
     s_rsx_tid = (int32_t)syscall(SYS_gettid);
     s_rsx_clock_ok = pthread_getcpuclockid(pthread_self(), &s_rsx_clock) == 0;
     add(s_crit, s_rsx_tid);
+    drop(s_help, s_rsx_tid);
+    unpend(s_rsx_tid);
 }

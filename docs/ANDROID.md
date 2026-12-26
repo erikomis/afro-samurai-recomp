@@ -117,9 +117,10 @@ Afro's defaults differ from the other ports' from the first build:
 | Adreno turbo (GPU clock held) | on | off | `AFRO_ADRENO_TURBO=1` |
 | critical ADPF session | every worker (up to 32) | main PPU + RSX FIFO | `AFRO_ADPF=0` (none) |
 | ADPF target | 28 ms | 33.3 ms, eased +10% when the 10 s thermal forecast reaches 0.85 | `AFRO_ADPF_TARGET_MS`, `AFRO_THERMAL=0`, `AFRO_THERMAL_EASE`, `AFRO_THERMAL_EASE_PCT` |
-| ADPF actual | wall time between presents | CPU time of the busier frame thread (main PPU or RSX FIFO, as inF1), through reportActualWorkDuration2 (API 35, GPU part from Vulkan timestamps) | `AFRO_ADPF_ACTUAL=wall` / `main`, `AFRO_ADPF_WD2=0` |
+| ADPF actual | wall time between presents | CPU time of the busier frame thread (main PPU or RSX FIFO, as inF1), through reportActualWorkDuration2 (API 35, GPU part from Vulkan timestamps) | `AFRO_ADPF_ACTUAL=wall` / `main` / `late` (wall time for a frame over 110% of the target), `AFRO_ADPF_WD2=0` |
 | other workers (SPU, audio, I/O, compiles) | in the boosted session, 1 us slack | a second session with setPreferPowerEfficiency, default slack | `AFRO_ADPF_HELPERS=critical` (theirs) / `off` |
 | 1 us timer slack | whole process | the frame clock's thread | |
+| ADPF membership | every thread as it starts | a worker joins after 2 s alive; lists sent by the monitor thread, once a second at most | |
 | loads | nothing | notifyWorkloadSpike/Reset (API 36) and GameManager.setGameState (API 33) on a present gap over 300 ms | `AFRO_LOAD_HINTS=0`, `AFRO_GAME_STATE=0` |
 | present | MAILBOX | FIFO (`PS3_VSYNC=1`) | `AFRO_PRESENT=mailbox` |
 | frame-rate vote | none | 30 Hz while the game holds 30 (2 s at 29.5+), cleared under 27.5 | `AFRO_FPS_VOTE=0` / a fixed rate |
@@ -362,6 +363,51 @@ switching between the two present paths or from direct presents themselves is
 the next run, beside the present thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`,
 which the Resistance port uses on this tablet). Both take the 6.3 ms a frame
 the FIFO thread waits for the read-back copy off that thread.
+
+### 2026-12-26: the CPU outside the RSX thread (pc2, perfg5)
+
+Read from `cache/android-probe/pc2.*` (900 s fight) and `perfg5.perf.data`
+(30 s, 400 Hz, 2.2 cores busy; `simpleperf report` from the NDK reads it on
+the Mac). Nothing below has run on the tablet yet.
+
+| share of the process | thread | what |
+|---|---|---|
+| 37.2% | rsx fifo | the draw path (other work) |
+| 21.8% | Thread-4 (tid rsx+1/+2) | the main PPU thread, renamed by the JVM attach: lifted game code, nothing above 8.5% of it |
+| 20.8% | Thread-4 (second) | the FMOD mixer SPU thread (spu_0001): 30% of it in one DSP plugin function (fmodplug 0017 LS 0x820, 2500 lines of lifted vector code, no wait in it), 20% in spu_wrch (MFC transfers and the eight-counter GETLLAR poll at LS 0x19848) |
+| 5.7% | spurs jc 0 | the skinning chain's walker: 71% job code, 15% starting threads |
+| 5.1% | ppu graphics::R | lifted game code |
+| 2.7% | 3 fios mediathread + fios scheduler | 60% of each in nanosleep: `sys_lwcond_wait` polls every 1 ms |
+| 1.5% | spurs jc list 1-3 | the JOBLIST helpers: 387 different thread ids sampled in 30 s, 23% of their samples munmap and thread teardown |
+
+What was wrong, and what there is to try:
+
+- **ADPF thread lists (fixed, no switch).** Every worker joined a session
+  as it started, the JOBLIST helpers included: 300 to 550 short-lived
+  threads a second. The list changed on about every frame: 21592 setThreads
+  calls reached the power HAL in 900 s (24 a second, each one app ->
+  system_server -> HAL), 2137 refused with "Tid... doesn't belong to the
+  calling application" because the thread had ended, and 30 liveness
+  syscalls ran on the RSX thread per frame. The RSX FIFO thread was also in
+  the power-efficient helpers session (the toolkit registers a CreateThread
+  thread as a worker before the port names it). Now: 2 s of probation, the
+  monitor thread sends a changed list at most once a second, and a critical
+  thread leaves the helpers. `[adpf] threads: ...` every 60 s counts the
+  calls; a healthy run shows a handful of setThreads and none refused.
+- **`SPURS_JC_JOBLIST_POOL=1`** (toolkit, off): the helpers stay, parked.
+- **`PS3_LWCOND_WAIT_MS=10`** (toolkit, off): `sys_lwcond_wait` sleeps until
+  the signal. Watch the load times as well as the fight: FIOS reads should
+  finish sooner, not later.
+- **`AFRO_ADPF_ACTUAL=late`** (off): at 24 fps the session reports about
+  32 ms of CPU against a 33.3 ms target and never asks for more.
+- The frame-rate vote is doing what it says: 11 votes and 11 clears in pc2,
+  each clear 2 s after the game left 30 and each vote 2 s after it came back;
+  the 19-21 fps stretches continue after the clear, so the vote does not
+  cause them.
+- Not worth a switch: the spurs kernel thread's 1 ms pass (0.65%), the
+  walker's 200 us END poll (0.1%), the mixer's decrementer reads (0.5%).
+  The FMOD mixer's cost is real DSP work on 8 channels; only a stereo
+  speaker mode inside the game would cut it, and that changes the mix.
 
 ### 2026-12-26: the GPU faults, and the two causes found
 
