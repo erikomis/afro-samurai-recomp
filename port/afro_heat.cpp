@@ -993,3 +993,18 @@ extern "C" void afro_android_rsx_thread(void)
     drop(s_help, s_rsx_tid);
     unpend(s_rsx_tid);
 }
+
+/* PS3RECOMP_ENG_BE_THREAD=1: the worker that replays the draw engine's
+ * backend calls (libs/video/rsx_be_thread.h) is half of the RSX thread's
+ * work, so it goes where that thread goes: the critical session, 1 us timer
+ * slack (its idle naps are 20 us). Not placed: AFRO_*_CPUS keep their kinds. */
+extern "C" void ps3_android_rsx_backend_thread(void)
+{
+    prctl(PR_SET_NAME, "rsx record", 0, 0, 0);
+    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+    std::lock_guard<std::mutex> lk(s_mu);
+    const int32_t tid = (int32_t)syscall(SYS_gettid);
+    add(s_crit, tid);
+    drop(s_help, tid);
+    unpend(tid);
+}
