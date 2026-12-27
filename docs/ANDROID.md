@@ -436,6 +436,33 @@ and, at the first failed submit, the draws of every batch slot. At the faults
 the batch in flight was the frame's bloom chain (1280x720 with two targets,
 then 320x180, 160x90 and 80x45, then the composites).
 
+### 2026-12-27: the FIFO thread's work, switch by switch
+
+Each switch below went into `set_default` only after a tablet measurement in
+the village fight with no Vulkan error and correct screenshots. The in-run
+A/B (`PS3RECOMP_AB_PERIOD=5`, `PS3RECOMP_AB_KNOB=<switch>`) gives the FIFO
+thread's CPU per frame in each half, which moves with the work a switch
+removes when fps also moves with heat and caps.
+
+| switch | FIFO CPU per frame | fps (paired) |
+|---|---|---|
+| `GCM_ENGINE_RUNS=1` | -4.2% | +0.43 |
+| `GCM_FAST_BURST=1` (needs the one above) | -6.7% | +0.50 |
+| `VK_DC_LAST=1` | -2.6% | +0.41 |
+| `PS3RECOMP_ENG_REFS_MEMO=1` | -5.0% | +0.47 |
+| `PS3RECOMP_VTX_FETCH_SIMD=1` | -7.3% | +0.58 |
+
+`PS3RECOMP_ENG_BE_THREAD=1` is a boot switch, so it was measured in
+interleaved boot pairs of 600 s: 26.36/25.84 fps against 23.88/23.15, worst
+5 s 17.0/16.4 against 14.5/14.1, 3-4 °C warmer. Its stats line
+(`PS3RECOMP_ENG_BE_THREAD_STATS=1`) shows the recording thread at 24.3 ms of
+CPU a frame and the FIFO thread waiting 6.5 ms a frame at three ring drains:
+the depth snapshot, the colour snapshot and the present.
+
+Measured and left off: the present thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`,
+22.5 against 23.5 fps by the system's own counter), `VK_IB_FIRSTINDEX`,
+`VK_VS_SAME`, `PS3RECOMP_ENG_VCACHE_RECYCLE` (+5.8% FIFO CPU).
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
