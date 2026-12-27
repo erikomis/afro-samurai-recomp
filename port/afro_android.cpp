@@ -452,6 +452,15 @@ void afro_android_setup(int* argc, char*** argv)
     set_default("GCM_ENGINE_RUNS", "1");
     set_default("GCM_FAST_BURST", "1");
     set_default("VK_DC_LAST", "1");
+    /* [inF1] PS3RECOMP_ENG_BE_THREAD=1: the draw engine queues its Vulkan
+     * recording to a second thread ("rsx record", in the critical ADPF
+     * session through ps3_android_rsx_backend_thread), so the FIFO thread
+     * decodes the next draws while the last ones are recorded. Tablet,
+     * interleaved boot pairs of 600 s in the village fight: 26.36/25.84 fps
+     * against 23.88/23.15 (+2.6), worst 5 s 17.0/16.4 against 14.5/14.1;
+     * 3-4 C warmer (one more busy thread, the FIFO thread 58% of a core
+     * instead of ~73%). No Vulkan error, screenshots correct. */
+    set_default("PS3RECOMP_ENG_BE_THREAD", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
