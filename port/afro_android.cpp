@@ -461,6 +461,14 @@ void afro_android_setup(int* argc, char*** argv)
      * 3-4 C warmer (one more busy thread, the FIFO thread 58% of a core
      * instead of ~73%). No Vulkan error, screenshots correct. */
     set_default("PS3RECOMP_ENG_BE_THREAD", "1");
+    /* PS3RECOMP_ENG_BE_THREAD_SNAPQ=1 (toolkit 983d8daa): a depth or colour
+     * snapshot the engine has taken before is queued to the recording thread
+     * (colour copies retaken in place) instead of draining the ring for a
+     * direct call. Build 26, alternating runs of 600 s in the village fight:
+     * on 28.17 / 27.99 fps against off 27.30 / 27.47 (+0.7), worst 5 s
+     * 17.4-18.6 either way, same top temperature; 10 screenshots per run
+     * correct, no Vulkan error. */
+    set_default("PS3RECOMP_ENG_BE_THREAD_SNAPQ", "1");
     /* Vertex path: PS3RECOMP_ENG_REFS_MEMO=1 keeps a draw's attribute
      * reference list while its registers stay, PS3RECOMP_VTX_FETCH_SIMD=1
      * decodes vertex attributes with NEON (same bytes, the toolkit's tests).
