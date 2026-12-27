@@ -113,7 +113,7 @@
 #include <atomic>
 #include <mutex>
 
-#include "libs/video/rsx_ab.h"
+#include "rsx_ab.h"   /* toolkit libs/video, on the include path */
 
 /* The Vulkan backend's GPU time of the last measured frame (toolkit, with
  * PS3RECOMP_VK_GPU_TIME=1); weak, so a toolkit without it links too. */
