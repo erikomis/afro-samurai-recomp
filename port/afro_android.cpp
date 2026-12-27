@@ -461,6 +461,15 @@ void afro_android_setup(int* argc, char*** argv)
      * 3-4 C warmer (one more busy thread, the FIFO thread 58% of a core
      * instead of ~73%). No Vulkan error, screenshots correct. */
     set_default("PS3RECOMP_ENG_BE_THREAD", "1");
+    /* Vertex path: PS3RECOMP_ENG_REFS_MEMO=1 keeps a draw's attribute
+     * reference list while its registers stay, PS3RECOMP_VTX_FETCH_SIMD=1
+     * decodes vertex attributes with NEON (same bytes, the toolkit's tests).
+     * In-run A/Bs on the tablet, 600 s, period 5: FIFO thread CPU per frame
+     * -5.0% / -7.3%, fps paired +0.47 / +0.58; no Vulkan error, screenshots
+     * correct. PS3RECOMP_ENG_VCACHE_RECYCLE measured worse (+5.8% CPU) and
+     * stays off. */
+    set_default("PS3RECOMP_ENG_REFS_MEMO", "1");
+    set_default("PS3RECOMP_VTX_FETCH_SIMD", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
