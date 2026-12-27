@@ -376,28 +376,32 @@ if(ANDROID)
     # what profile data improves (about a fifth on Heavenly Sword).
     # AFRO_PGO=generate builds an instrumented game that writes its counters
     # to the app's files/pgo/; AFRO_PGO=use builds with the merged profile
-    # AFRO_PGO_PROFILE (a .profdata). Both cover the game and the runtime.
+    # AFRO_PGO_PROFILE (a .profdata), on the sides AFRO_PGO_SCOPE names.
     set(AFRO_PGO "" CACHE STRING "PGO: '', generate or use")
     set(AFRO_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata for AFRO_PGO=use")
+    # AFRO_PGO_SCOPE=game or runtime: one side only, to tell which side a
+    # profile-only failure comes from, and (runtime) to instrument and
+    # optimize the toolkit (the RSX/FIFO thread, Afro's bottleneck on the
+    # tablet) without recompiling the lifted game.
+    set(AFRO_PGO_SCOPE "all" CACHE STRING "PGO on: all, game or runtime")
+    set(_pgo_targets ${PROJECT_NAME} ps3recomp_runtime)
+    if(AFRO_PGO_SCOPE STREQUAL "game")
+        set(_pgo_targets ${PROJECT_NAME})
+    elseif(AFRO_PGO_SCOPE STREQUAL "runtime")
+        set(_pgo_targets ps3recomp_runtime)
+    endif()
     if(AFRO_PGO STREQUAL "generate")
-        foreach(t ${PROJECT_NAME} ps3recomp_runtime)
+        foreach(t ${_pgo_targets})
             target_compile_options(${t} PRIVATE -fprofile-generate)
         endforeach()
-        target_compile_definitions(${PROJECT_NAME} PRIVATE AFRO_PGO_GENERATE=1)
+        # The counter writer: on afro_android.cpp alone, so a runtime-only
+        # profile leaves every other game object's command line unchanged.
+        set_source_files_properties(afro_android.cpp PROPERTIES COMPILE_DEFINITIONS AFRO_PGO_GENERATE=1)
         target_link_options(${PROJECT_NAME} PRIVATE -fprofile-generate)
-        message(STATUS "PGO:             instrumented (generate)")
+        message(STATUS "PGO:             instrumented (generate, ${AFRO_PGO_SCOPE})")
     elseif(AFRO_PGO STREQUAL "use")
         if(NOT EXISTS "${AFRO_PGO_PROFILE}")
             message(FATAL_ERROR "AFRO_PGO=use needs AFRO_PGO_PROFILE=<file.profdata> (${AFRO_PGO_PROFILE})")
-        endif()
-        # AFRO_PGO_SCOPE=game or runtime: the profile for one side only, to
-        # tell which side a profile-only failure comes from.
-        set(AFRO_PGO_SCOPE "all" CACHE STRING "PGO=use on: all, game or runtime")
-        set(_pgo_targets ${PROJECT_NAME} ps3recomp_runtime)
-        if(AFRO_PGO_SCOPE STREQUAL "game")
-            set(_pgo_targets ${PROJECT_NAME})
-        elseif(AFRO_PGO_SCOPE STREQUAL "runtime")
-            set(_pgo_targets ps3recomp_runtime)
         endif()
         foreach(t ${_pgo_targets})
             target_compile_options(${t} PRIVATE "-fprofile-use=${AFRO_PGO_PROFILE}"

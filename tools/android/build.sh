@@ -32,7 +32,9 @@
 #   AFRO_PGO=generate|use, AFRO_PGO_PROFILE=<.profdata>  profile-guided builds, set
 #                      at configure time (tools/android/pgo.sh drives them, each
 #                      in its own AFRO_ANDROID_BUILD directory)
-#   AFRO_PGO_SCOPE=game|runtime  with AFRO_PGO=use: the profile for one side only
+#   AFRO_PGO_SCOPE=game|runtime  instrument (generate) or optimize (use) one side only;
+#                      runtime recompiles only the toolkit (AFRO_ANDROID_BUILD=build/android-arm64
+#                      with --configure: no lifted chunk recompiles)
 #
 # Exit codes: 0 built, 1 failed, 2 refused (nothing started), 99 memory guard.
 export PATH=/opt/homebrew/bin:$PATH
