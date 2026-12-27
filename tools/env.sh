@@ -45,8 +45,13 @@ export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID$_afro_sfx}
 # 73 -> 34 ns a constraint and +2 fps on Android with them). The lifter reads
 # these itself, so lift_spu.sh, lift_jobs.sh and lift_fmod_plugins.sh all get
 # them. AFRO_SPU_PROMOTE=0 lifts plainly.
+# SPU_LIFT_PROMOTE_WIDE=1 also promotes the functions only their guarded exits
+# (the interrupt check at each label) kept out: FMOD's mixer 1016 -> 1138 of
+# 1424, its mono-to-8-channel loop at LS 0x3A50 among them (0.97 -> 0.80 us a
+# block on the Mac). AFRO_SPU_PROMOTE_WIDE=0 keeps the plain rule.
 if [[ -n $_afro_sfx && ${AFRO_SPU_PROMOTE:-1} != 0 ]]; then
     export SPU_LIFT_PROMOTE_REGS=1 SPU_LIFT_DEFER_FLOAT=1
+    if [[ ${AFRO_SPU_PROMOTE_WIDE:-1} != 0 ]]; then export SPU_LIFT_PROMOTE_WIDE=1; fi
 fi
 # The lifted SPU images and their registration TUs (never committed).
 export AFRO_SPU=${AFRO_SPU:-$AFRO_ROOT/port/spu$_afro_sfx}
