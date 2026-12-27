@@ -946,6 +946,21 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
 
     if (actual < 100000) actual = 100000;
     if (actual > 250000000) actual = 250000000;
+    /* A line every 10 s with the frame's two sides as ADPF sees them: the
+     * busier critical thread's CPU time and the GPU's (VK_GPU_TIME), mean and
+     * worst, to tell which side a frame over budget is waiting on. */
+    {
+        static int64_t w_t0, w_cpu, w_cpu_max, w_gpu, w_gpu_max; static int w_n, w_gn;
+        const int64_t g = rsx_vk_gpu_frame_ns ? rsx_vk_gpu_frame_ns() : 0;
+        w_cpu += actual; if (actual > w_cpu_max) w_cpu_max = actual; w_n++;
+        if (g > 0) { w_gpu += g; if (g > w_gpu_max) w_gpu_max = g; w_gn++; }
+        if (!w_t0) w_t0 = now;
+        if (now - w_t0 >= 10000000000LL) {
+            fprintf(stderr, "[heat] frame work over %d frames: cpu %.2f ms (worst %.2f), gpu %.2f ms (worst %.2f, %d measured)\n",
+                    w_n, w_cpu / 1e6 / w_n, w_cpu_max / 1e6, w_gn ? w_gpu / 1e6 / w_gn : 0.0, w_gpu_max / 1e6, w_gn);
+            w_t0 = now; w_cpu = w_cpu_max = w_gpu = w_gpu_max = 0; w_n = w_gn = 0;
+        }
+    }
     /* No faster than the manager wants; keep the worst frame in between. */
     if (s_rate_ns > 0 && s_last_report_ns && now - s_last_report_ns < s_rate_ns * 3 / 4) {
         if (actual > s_pending_max_ns) s_pending_max_ns = actual;
