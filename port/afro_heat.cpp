@@ -113,6 +113,8 @@
 #include <atomic>
 #include <mutex>
 
+#include "libs/video/rsx_ab.h"
+
 /* The Vulkan backend's GPU time of the last measured frame (toolkit, with
  * PS3RECOMP_VK_GPU_TIME=1); weak, so a toolkit without it links too. */
 extern "C" __attribute__((weak)) int64_t rsx_vk_gpu_frame_ns(void);
@@ -470,7 +472,12 @@ struct PlThread { int tid; PlaceKind kind; };
 bool s_pl_on, s_pl_read, s_schedstat;
 int s_pl_ncpu;
 long s_pl_freq[kPlMaxCpus], s_pl_hi, s_pl_lo;
-cpu_set_t s_pl_main, s_pl_rsx, s_pl_worker, s_pl_rest, s_pl_slow;
+cpu_set_t s_pl_main, s_pl_rsx, s_pl_worker, s_pl_rest, s_pl_slow, s_pl_all;
+/* The in-run A/B (PS3RECOMP_AB_PERIOD, PS3RECOMP_AB_KNOB=AFRO_THREAD_PLACE):
+ * in the off half every thread may run on every core, as with placement
+ * off; the monitor re-applies the sets within 100 ms of a flip. */
+int s_pl_ab = -1;
+bool pl_phase_on() { return rsx_ab_on_knob("AFRO_THREAD_PLACE", &s_pl_ab) != 0; }
 std::mutex s_pl_mu;
 PlThread s_pl_threads[kPlMaxThreads];
 int s_pl_n;
@@ -559,6 +566,8 @@ void pl_init()
     }
     CPU_ZERO(&s_pl_slow);
     CPU_ZERO(&s_pl_rest);
+    CPU_ZERO(&s_pl_all);
+    for (int i = 0; i < s_pl_ncpu; i++) CPU_SET(i, &s_pl_all);
     cpu_set_t fast;
     CPU_ZERO(&fast);
     for (int i = 0; i < s_pl_ncpu; i++) {
@@ -581,6 +590,7 @@ void pl_init()
 
 const cpu_set_t* pl_set(PlaceKind k, const char* comm)
 {
+    if (!pl_phase_on()) return &s_pl_all;
     switch (k) {
     case PK_MAIN:   return &s_pl_main;
     case PK_RSX:    return &s_pl_rsx;
@@ -766,6 +776,11 @@ void* monitor(void*)
             }
         }
 
+        {   /* placement A/B: re-apply at once when the half flips */
+            static int pl_last = -1;
+            const int ph = pl_phase_on() ? 1 : 0;
+            if (ph != pl_last) { if (pl_last >= 0) pl_sweep(); pl_last = ph; }
+        }
         if (++tick % 10) continue;   /* once a second from here */
         { std::lock_guard<std::mutex> lk(s_mu); sync_threads(now); }
         if (tick % 600 == 0) {
