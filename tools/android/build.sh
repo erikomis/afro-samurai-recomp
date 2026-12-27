@@ -29,6 +29,11 @@
 #                      (AFRO_SLOT_WAIT=1 works as well; AFRO_BUILD_SLOT=0 skips it)
 #   AFRO_LIFT_OPT=0    compile the plain lift instead of tools/lift_opt.py's copy
 #                      (cache/lift_opt/<title>); AFRO_LIFT_OPT_PASSES picks the passes
+#   AFRO_PPU_HOT_LIST=<file>  the lifted PPU functions compiled at -O3, the rest at -O1
+#                      (tools/ppu_hot_split.py on lift_opt's copy, into its hot/; default
+#                      port/ppu_hot.txt when it exists). AFRO_PPU_HOT_LIST= (empty) builds the
+#                      chunks as before. On the device AFRO_PPU_HOT=0 runs the -O1 bodies, and
+#                      PS3RECOMP_AB_PERIOD=5 PS3RECOMP_AB_KNOB=AFRO_PPU_HOT alternates them in one run
 #   AFRO_PGO=generate|use, AFRO_PGO_PROFILE=<.profdata>  profile-guided builds, set
 #                      at configure time (tools/android/pgo.sh drives them, each
 #                      in its own AFRO_ANDROID_BUILD directory)
@@ -112,7 +117,26 @@ if [ "${AFRO_LIFT_OPT:-1}" != 0 ]; then
         --passes ${AFRO_LIFT_OPT_PASSES:-drain,cr,noalias,nan,tail,cs} -j ${AFRO_LIFT_OPT_JOBS:-4} \
         > "$optlog" 2>&1 || { tail -20 "$optlog"; print -u2 "android build: lift_opt failed"; exit 1; }
     grep -E "^lift_opt: [0-9]+ files|tail:" "$optlog" | cut -c1-200
+    # The hot functions at -O3 (port/CMakeLists.txt compiles $OPT_DIR/hot/
+    # when it holds ppu_recomp_hot.cpp). lift_opt never touches hot/, and the
+    # split writes a file only when its text changes, so an unchanged lift
+    # and list recompile nothing; with the list empty a split is taken out.
+    if (( ${+AFRO_PPU_HOT_LIST} )); then hot_list=$AFRO_PPU_HOT_LIST
+    elif [ -f "$AFRO_ROOT/port/ppu_hot.txt" ]; then hot_list=$AFRO_ROOT/port/ppu_hot.txt
+    else hot_list=; fi
+    if [ -n "$hot_list" ]; then
+        [[ $hot_list != /* && ! -f $hot_list ]] && hot_list=$AFRO_ROOT/$hot_list
+        [ -f "$hot_list" ] || { print -u2 "android build: AFRO_PPU_HOT_LIST: no file $hot_list"; exit 1; }
+        hotlog=$AFRO_ROOT/cache/ppu_hot_split.log
+        "$PY" -I "$AFRO_ROOT/tools/ppu_hot_split.py" "$OPT_DIR" "$hot_list" > "$hotlog" 2>&1 \
+            || { tail -20 "$hotlog"; print -u2 "android build: ppu_hot_split failed"; exit 1; }
+        cut -c1-200 "$hotlog"
+    elif [ -d "$OPT_DIR/hot" ]; then
+        "$PY" -I "$AFRO_ROOT/tools/ppu_hot_split.py" --clean "$OPT_DIR"
+    fi
     AFRO_RECOMP=$OPT_DIR
+elif [ -n "${AFRO_PPU_HOT_LIST:-}" ]; then
+    echo "android build: AFRO_PPU_HOT_LIST ignored: the split works on lift_opt's copy (AFRO_LIFT_OPT=0)"
 fi
 # A build directory configured for the other tree is pointed at this one
 # (its other settings, PGO included, stay as they were).

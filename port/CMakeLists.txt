@@ -66,6 +66,30 @@ endif()
 list(LENGTH RECOMP_SOURCES RECOMP_SOURCE_COUNT)
 message(STATUS "Lifted sources:  ${RECOMP_SOURCE_COUNT} file(s)")
 
+# Android: the hot PPU functions at -O3 (tools/ppu_hot_split.py, run by
+# tools/android/build.sh when AFRO_PPU_HOT_LIST names some). It writes
+# ${RECOMP_DIR}/hot/: ppu_recomp_hot.cpp (the hot bodies and their
+# dispatchers) and a copy of each chunk that holds one, with only those
+# definitions renamed. The copies are compiled in place of the chunks of the
+# same name, with the same flags; the hot file too, -O3 below. Without
+# hot/ppu_recomp_hot.cpp nothing changes. Globbed, so a split appearing or
+# going away reconfigures by itself.
+set(AFRO_PPU_HOT_TU "")
+if(ANDROID)
+    file(GLOB AFRO_PPU_HOT_SOURCES CONFIGURE_DEPENDS "${RECOMP_DIR}/hot/*.cpp")
+    if(EXISTS "${RECOMP_DIR}/hot/ppu_recomp_hot.cpp")
+        set(AFRO_PPU_HOT_TU "${RECOMP_DIR}/hot/ppu_recomp_hot.cpp")
+        foreach(_hot ${AFRO_PPU_HOT_SOURCES})
+            get_filename_component(_hot_name "${_hot}" NAME)
+            list(REMOVE_ITEM RECOMP_SOURCES "${RECOMP_DIR}/${_hot_name}")
+        endforeach()
+        list(APPEND RECOMP_SOURCES ${AFRO_PPU_HOT_SOURCES})
+        list(LENGTH AFRO_PPU_HOT_SOURCES _hot_n)
+        math(EXPR _hot_n "${_hot_n} - 1")
+        message(STATUS "Hot PPU split:   ${RECOMP_DIR}/hot (-O3 file, ${_hot_n} chunk copies)")
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # ps3recomp runtime library
 # ---------------------------------------------------------------------------
@@ -334,6 +358,11 @@ endif()
 if(ANDROID)
     set(AFRO_PPU_OPT "-O1" CACHE STRING "Android: optimization level for the lifted PPU chunks")
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "${AFRO_PPU_OPT}")
+    # The hot file (above): -O3 after AFRO_PPU_OPT, so it wins; -w and
+    # -ffp-contract=off (exact PPC float results) stay, as on every chunk.
+    if(AFRO_PPU_HOT_TU)
+        set_property(SOURCE "${AFRO_PPU_HOT_TU}" APPEND PROPERTY COMPILE_OPTIONS "-O3")
+    endif()
 elseif(NOT MSVC)
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-O1")
 endif()

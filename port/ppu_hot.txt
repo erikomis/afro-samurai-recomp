@@ -1,0 +1,74 @@
+# The lifted PPU functions tools/ppu_hot_split.py compiles at -O3 (tools/android/build.sh,
+# AFRO_PPU_HOT_LIST; the rest of the lift stays at AFRO_PPU_OPT, -O1). One func_XXXXXXXX per line,
+# '#' starts a comment.
+#
+# Taken 2026-12-27 from the tablet's simpleperf profiles of the v20 Android build in
+# cache/android-probe: perfg5 (2026-12-24, the PAD_SCRIPT fight run, 30 s at 400 Hz), ranked by its share of all
+# samples, with perfg2-4 (same scene) for the ones under perfg5's cut; host
+# `simpleperf report --sort comm,symbol --percent-limit 0.03` of the .perf.data, as the .perf.txt
+# tables stop near 0.25%. At least 0.05% in one of them; the two in ppu_recomp_014.cpp (0.13% each)
+# are left out so that a first build recompiles six chunks (tools/android/build.sh's MAX_CHUNKS), and
+# four large ones with little time (func_0071F820, func_005D9930, func_007008B0, func_00340968) so that
+# the hot file stays under 3 MB of source. 60 functions, 2.9 MB, 18.8% of perfg5's samples.
+#
+# function       perfg5  max g2-g5  chunk                 body bytes  threads
+func_00611940  #  1.84%   3.27%     ppu_recomp_017.cpp     16165  Thread-4
+func_005B6018  #  1.50%   2.44%     ppu_recomp_016.cpp     15286  Thread-4
+func_006C3540  #  1.22%   1.36%     ppu_recomp_017.cpp     94979  Thread-4
+func_006853B8  #  1.21%   1.54%     ppu_recomp_017.cpp     48511  ppu graphics::R
+func_005FC780  #  1.12%   1.53%     ppu_recomp_017.cpp    207625  Thread-4
+func_007182F8  #  1.03%   2.53%     ppu_recomp_018.cpp    207965  Thread-4
+func_006023C0  #  0.84%   0.93%     ppu_recomp_017.cpp     32340  Thread-4
+func_006849B8  #  0.69%   0.96%     ppu_recomp_017.cpp     46993  ppu graphics::R
+func_0017AE28  #  0.63%   0.74%     ppu_recomp_001.cpp    100301  Thread-4
+func_00303A18  #  0.56%   1.03%     ppu_recomp_015.cpp     71364  ppu graphics::R
+func_003FDC38  #  0.56%   0.56%     ppu_recomp_015.cpp     72153  Thread-4
+func_006C23F8  #  0.55%   1.06%     ppu_recomp_017.cpp     99149  Thread-4
+func_006C2F98  #  0.39%   0.47%     ppu_recomp_017.cpp     34733  Thread-4
+func_001671C8  #  0.37%   0.47%     ppu_recomp_001.cpp     18373  Thread-4
+func_00728C08  #  0.36%   0.43%     ppu_recomp_018.cpp    289231  Thread-4
+func_000D54C8  #  0.34%   0.35%     ppu_recomp_000.cpp    105686  Thread-4/ppu FMOD stream/ppu graphics::R
+func_0063AEA0  #  0.28%   0.28%     ppu_recomp_017.cpp     45793  Thread-4
+func_00308798  #  0.27%   0.47%     ppu_recomp_015.cpp     75489  ppu graphics::R
+func_0063B588  #  0.25%   0.25%     ppu_recomp_017.cpp     74593  Thread-4
+func_003FD440  #  0.24%   0.26%     ppu_recomp_015.cpp     28202  Thread-4
+func_004011B8  #  0.22%   0.24%     ppu_recomp_015.cpp     44320  Thread-4
+func_00664C60  #  0.21%   0.47%     ppu_recomp_017.cpp     10645  ppu graphics::R
+func_0045EDB0  #  0.21%   0.24%     ppu_recomp_016.cpp     15210  Thread-4
+func_00604920  #  0.21%   0.21%     ppu_recomp_017.cpp     41352  Thread-4
+func_006C1E38  #  0.18%   0.24%     ppu_recomp_017.cpp     28904  Thread-4
+func_00727C80  #  0.18%   0.21%     ppu_recomp_018.cpp     78036  Thread-4
+func_00606378  #  0.16%   0.25%     ppu_recomp_017.cpp     56759  Thread-4
+func_003FDAA0  #  0.16%   0.22%     ppu_recomp_015.cpp      6264  Thread-4
+func_005C6B40  #  0.15%   0.29%     ppu_recomp_016.cpp     27060  Thread-4
+func_00664618  #  0.15%   0.15%     ppu_recomp_017.cpp     22135  ppu graphics::R
+func_003B3808  #  0.14%   0.19%     ppu_recomp_015.cpp     11127  Thread-4
+func_00602BF8  #  0.14%   0.18%     ppu_recomp_017.cpp     75619  Thread-4
+func_0002E5E8  #  0.13%   0.19%     ppu_recomp_000.cpp      4042  ppu graphics::R
+func_00304CB8  #  0.13%   0.13%     ppu_recomp_015.cpp     32937  ppu graphics::R
+func_0070CC30  #  0.12%   0.19%     ppu_recomp_017.cpp     53890  Thread-4
+func_00306E48  #  0.12%   0.16%     ppu_recomp_015.cpp    101299  ppu graphics::R
+func_00707270  #  0.12%   0.16%     ppu_recomp_017.cpp     72301  Thread-4
+func_000DF928  #  0.11%   0.13%     ppu_recomp_000.cpp      9987  Thread-4/ppu graphics::R
+func_00667650  #  0.11%   0.21%     ppu_recomp_017.cpp      4300  ppu graphics::R
+func_0002E138  #  0.10%   0.22%     ppu_recomp_000.cpp     13344  ppu graphics::R
+func_006837C0  #  0.10%   0.17%     ppu_recomp_017.cpp     26542  ppu graphics::R
+func_000D5C68  #  0.10%   0.16%     ppu_recomp_000.cpp     69039  Thread-4
+func_0072CB50  #  0.09%   0.12%     ppu_recomp_018.cpp     32180  Thread-4
+func_0076FB20  #  0.09%   0.09%     ppu_recomp_018.cpp     28428  Thread-4
+func_003FD208  #  0.09%   0.09%     ppu_recomp_015.cpp      1061  Thread-4
+func_000D8EF0  #  0.09%   0.09%     ppu_recomp_000.cpp      6805  Thread-4
+func_005C8350  #  0.08%   0.22%     ppu_recomp_016.cpp     43412  Thread-4
+func_000D78C8  #  0.08%   0.16%     ppu_recomp_000.cpp     26893  Thread-4
+func_006C1750  #  0.07%   0.14%     ppu_recomp_017.cpp     69687  Thread-4
+func_002BCB70  #  0.07%   0.14%     ppu_recomp_015.cpp     60967  Thread-4
+func_0002DC68  #  0.07%   0.13%     ppu_recomp_000.cpp      5355  ppu graphics::R
+func_0006E4F8  #  0.07%   0.10%     ppu_recomp_000.cpp     24535  Thread-4
+func_006056F0  #  0.07%   0.09%     ppu_recomp_017.cpp     32292  Thread-4
+func_000A67D8  #  0.07%   0.07%     ppu_recomp_000.cpp     11668  ppu FMOD libAud
+func_00302008  #  0.07%   0.07%     ppu_recomp_015.cpp     16240  Thread-4
+func_00468998  #  0.06%   0.11%     ppu_recomp_016.cpp      3318  Thread-4
+func_003F95F8  #  0.06%   0.10%     ppu_recomp_015.cpp      5540  Thread-4
+func_0019D518  #  0.06%   0.10%     ppu_recomp_001.cpp     25431  Thread-4
+func_0003002C  #  0.06%   0.10%     ppu_recomp_000.cpp      2738  ppu graphics::R
+func_0002DB70  #  0.06%   0.09%     ppu_recomp_000.cpp      3300  ppu graphics::R

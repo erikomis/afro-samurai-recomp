@@ -89,6 +89,15 @@
  *                           period it ran and the share it sat runnable with
  *                           no core (/proc/self/task/<tid>/schedstat), and
  *                           its last core; works with placement off.
+ *
+ * The hot lifted PPU functions at -O3 (tools/ppu_hot_split.py, built when
+ * tools/android/build.sh's AFRO_PPU_HOT_LIST names some): each is compiled
+ * twice, at -O3 and at the chunks' -O1, and its original name dispatches on
+ * g_afro_ppu_hot. Without that build, nothing below reads or prints anything.
+ *   AFRO_PPU_HOT=0          the -O1 bodies (default 1: the -O3 ones). With
+ *                           the in-run A/B (PS3RECOMP_AB_PERIOD and
+ *                           PS3RECOMP_AB_KNOB=AFRO_PPU_HOT) it follows the
+ *                           half, set by the monitor within 100 ms of a flip.
  */
 #include <SDL2/SDL.h>
 #include <dirent.h>
@@ -118,6 +127,14 @@
 /* The Vulkan backend's GPU time of the last measured frame (toolkit, with
  * PS3RECOMP_VK_GPU_TIME=1); weak, so a toolkit without it links too. */
 extern "C" __attribute__((weak)) int64_t rsx_vk_gpu_frame_ns(void);
+
+/* tools/ppu_hot_split.py's dispatchers read this, and only this (no clock,
+ * no getenv): 1 = the -O3 bodies, 0 = the -O1 ones. Set before the game's
+ * threads start (afro_heat_start) and by the monitor. Hidden: one adrp+ldr.
+ * afro_ppu_hot_count is in the generated hot file; weak, so a build without
+ * one links, and then none of this runs. */
+extern "C" __attribute__((visibility("hidden"))) int g_afro_ppu_hot = 1;
+extern "C" __attribute__((weak)) int afro_ppu_hot_count(void);
 
 namespace {
 
@@ -478,6 +495,16 @@ cpu_set_t s_pl_main, s_pl_rsx, s_pl_worker, s_pl_rest, s_pl_slow, s_pl_all;
  * off; the monitor re-applies the sets within 100 ms of a flip. */
 int s_pl_ab = -1;
 bool pl_phase_on() { return rsx_ab_on_knob("AFRO_THREAD_PLACE", &s_pl_ab) != 0; }
+
+/* AFRO_PPU_HOT (see the top): the env once, the A/B half at each call. */
+bool s_ppu_hot_env = true;
+int s_ppu_hot_ab = -1;
+void ppu_hot_refresh()
+{
+    const int v = s_ppu_hot_env && rsx_ab_on_knob("AFRO_PPU_HOT", &s_ppu_hot_ab) ? 1 : 0;
+    if (__atomic_load_n(&g_afro_ppu_hot, __ATOMIC_RELAXED) != v)
+        __atomic_store_n(&g_afro_ppu_hot, v, __ATOMIC_RELAXED);
+}
 std::mutex s_pl_mu;
 PlThread s_pl_threads[kPlMaxThreads];
 int s_pl_n;
@@ -781,6 +808,7 @@ void* monitor(void*)
             const int ph = pl_phase_on() ? 1 : 0;
             if (ph != pl_last) { if (pl_last >= 0) pl_sweep(); pl_last = ph; }
         }
+        if (afro_ppu_hot_count) ppu_hot_refresh();   /* AFRO_PPU_HOT's A/B half */
         if (++tick % 10) continue;   /* once a second from here */
         { std::lock_guard<std::mutex> lk(s_mu); sync_threads(now); }
         if (tick % 600 == 0) {
@@ -963,6 +991,13 @@ extern "C" void afro_heat_atexit(void)
 /* Starts the monitor thread (afro_android_setup). */
 extern "C" void afro_heat_start(void)
 {
+    if (afro_ppu_hot_count) {
+        s_ppu_hot_env = !env_off("AFRO_PPU_HOT");
+        ppu_hot_refresh();
+        const bool ab = rsx_ab_period() > 0.0 && rsx_ab_knob_listed("AFRO_PPU_HOT");
+        fprintf(stderr, "[ppu-hot] %d functions at -O3, A/B %s%s\n", afro_ppu_hot_count(), ab ? "on" : "off",
+                s_ppu_hot_env ? "" : " (AFRO_PPU_HOT=0: the -O1 bodies)");
+    }
     pthread_t th;
     pthread_attr_t a;
     pthread_attr_init(&a);
