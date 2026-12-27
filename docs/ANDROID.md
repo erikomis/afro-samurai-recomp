@@ -501,16 +501,26 @@ What came of it (each off by default until its tablet run):
 | SPU lifts with `SPU_LIFT_PROMOTE_WIDE=1` and `SPU_LIFT_PROMOTE_VEC=1` (`tools/env.sh`, re-lift) | port 8f3de86, 911c117; toolkit wip 7af5a73f, 70359608 | Mac: mixer 0x3A50 0.97 -> 0.46 us, 0x13E50 0.76-0.81 of before; exact (registers, local store, channels). The reverb cannot be helped by promotion: clang spills 128 locals in its 2500 statements. |
 | 60 hot PPU functions at `-O3` (`tools/ppu_hot_split.py`, `port/ppu_hot.txt`, in-run knob `AFRO_PPU_HOT`) | port 693b48f | queued (ab_ppuhot) |
 | `PS3RECOMP_VC_PAGE_HASH=1`: NEON page hash for the vertex cache | toolkit wip 172a3e9b | Mac: 26.5 MB in 0.67 ms instead of 1.11; queued (ab_vph) |
-| `PS3RECOMP_ENG_BE_THREAD_SNAPQ=1`: repeated snapshots queued | toolkit wip 983d8daa | boot pair 1: 28.17 against 27.30 fps |
+| `PS3RECOMP_ENG_BE_THREAD_SNAPQ=1`: repeated snapshots queued | toolkit wip 983d8daa; default in port 91242ab | on 28.17 / 27.99 against off 27.30 / 27.47 fps (+0.7), worst 5 s and top temperature the same, screenshots correct: **adopted** |
 | `PS3RECOMP_ENG_BE_THREAD_PRESENTQ=1`: the present queued to the recording thread | toolkit wip 759bcc7a | queued (ab_pq) |
 | `VK_PRESENT_LAG=1`: a read-back present completed at the next present | toolkit wip 6d2230fb | queued (ab_lag) |
 | `[heat] frame work` line: CPU and GPU ms a frame every 10 s | port 8b2cf60 | |
+| `spu_wrch` / `spu_rdch` entries without a frame: the six MFC parameter latches and the tag / atomic status reads | toolkit wip b06ee53c, 495ee256 (always on) | `spu_wrch` was 1.2% of the process on the game's busiest thread, mostly a 1.2 KB frame and twelve saved registers before the switch; now a store and a return |
+| `PS3_FTRACE` on Vulkan: GPU waits, presents, the FIFO thread waiting for the recorder (`W`) | toolkit wip 98455eaf | first Android timeline queued after build 27 (ft27) |
 
 The present is split in the game: `port/main.cpp` calls
 `rsx_vulkan_backend_present()`, which is `present_begin` (the engine's
 present with `present_split` set) then `present_finish` (completion on the
 FIFO thread). PRESENTQ leaves the split out for a present it queues rather
 than moving it to the worker.
+
+With SNAPQ on (sq1b) the threads run: rsx record 72% of a core, rsx fifo
+62%, the game's PPU thread 60%, skinning chain 41%, FMOD mixer 37% (10%
+more waiting for a core). None is full, so the frames that miss 33 ms miss
+it in waits between threads; that is what the PS3_FTRACE timeline is for.
+Sleeps are not where the heat goes: the guest's 1 ms poll at lr 0x0067CD40
+(`func_00683348`, `while (*flag) usleep(1000)`) and the toolkit's naps are
+each under 1% of a thread in prof25.
 
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
