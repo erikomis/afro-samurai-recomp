@@ -439,6 +439,19 @@ void afro_android_setup(int* argc, char*** argv)
      * slot submits off the RSX thread; inF2: RSX busy 92% -> 78%, +0 fps)
      * stays off until an A/B. */
     set_default("VK_DC_EVICT", "1");
+    /* The FIFO thread's command words: GCM_ENGINE_RUNS=1 hands method runs to
+     * the draw engine whole instead of one word at a time through the
+     * diagnostic loop, and GCM_FAST_BURST=1 (needs it) sends a plain
+     * incrementing run in one call. VK_DC_LAST=1: a draw with the last draw's
+     * views and samplers takes its descriptor set without a lookup. In-run
+     * A/Bs on the tablet, 600 s each, period 5, village fight: the FIFO
+     * thread's CPU per frame -4.2% (runs), -6.7% (burst on top of runs),
+     * -2.6% (desc last), fps paired +0.43/+0.50/+0.41; 300 s with runs on
+     * alone at 24.56 fps (worst 5 s 17.3). No Vulkan error, screenshots
+     * correct. */
+    set_default("GCM_ENGINE_RUNS", "1");
+    set_default("GCM_FAST_BURST", "1");
+    set_default("VK_DC_LAST", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
