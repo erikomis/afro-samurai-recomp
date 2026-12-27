@@ -463,6 +463,55 @@ Measured and left off: the present thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`,
 22.5 against 23.5 fps by the system's own counter), `VK_IB_FIRSTINDEX`,
 `VK_VS_SAME`, `PS3RECOMP_ENG_VCACHE_RECYCLE` (+5.8% FIFO CPU).
 
+### 2026-12-27: where the CPU goes with the recording thread on
+
+Build 25 (all of the above) in the village fight: 27.3 fps, worst 5 s 16.7,
+105 °C, the big cores held at 2.3 GHz. `AFRO_SCHEDSTAT=1` gives each
+thread's share of one core:
+
+| thread | busy | waiting for a core |
+|---|---|---|
+| `rsx record` (the backend recording thread) | 66% | 4% |
+| the game's main PPU thread | 59% | 1% |
+| `rsx fifo` | 56% | 4% |
+| `spurs jc 0` (the skinning job) | 35% | 6% |
+| FMOD's mixer SPU thread | 35% | 9% |
+| `ppu graphics::R` | 28% | 1% |
+
+No thread is saturated: a frame is lost to the hand-overs between them
+(the FIFO thread waited 6.5 ms a frame for the recording thread) and to
+the clocks the heat allows, so CPU taken off any thread helps. The call
+graph profile (prof25, 400 Hz, 30 s) shows:
+- `rsx record`: about half in the Adreno driver; `memcpy` 3.3% of the
+  process (the staged vertices and constants, copied into the ring and
+  out of it again).
+- `rsx fifo`: `vc_pages` 3.1% of the process, the vertex cache hashing
+  every page a draw touches once an epoch: about 26.5 MB a frame over 34
+  epochs (`PS3RECOMP_ENG_VCACHE_STATS=1`, "vcache pages").
+- The main PPU thread: flat; FMOD's reverb (plugin 0017, LS 0x820) alone is
+  4.6% of the process, about 30% of the mixer thread.
+- `[linker]tlsdesc_resolver_dynamic` about 0.7% of the process: libmain is
+  loaded with dlopen, so every `_Thread_local` (the Vulkan host allocator's
+  lists, lift_opt's drain trampoline test) is dynamic TLS.
+
+What came of it (each off by default until its tablet run):
+
+| change | where | measured so far |
+|---|---|---|
+| SPU lifts with `SPU_LIFT_PROMOTE_WIDE=1` and `SPU_LIFT_PROMOTE_VEC=1` (`tools/env.sh`, re-lift) | port 8f3de86, 911c117; toolkit wip 7af5a73f, 70359608 | Mac: mixer 0x3A50 0.97 -> 0.46 us, 0x13E50 0.76-0.81 of before; exact (registers, local store, channels). The reverb cannot be helped by promotion: clang spills 128 locals in its 2500 statements. |
+| 60 hot PPU functions at `-O3` (`tools/ppu_hot_split.py`, `port/ppu_hot.txt`, in-run knob `AFRO_PPU_HOT`) | port 693b48f | queued (ab_ppuhot) |
+| `PS3RECOMP_VC_PAGE_HASH=1`: NEON page hash for the vertex cache | toolkit wip 172a3e9b | Mac: 26.5 MB in 0.67 ms instead of 1.11; queued (ab_vph) |
+| `PS3RECOMP_ENG_BE_THREAD_SNAPQ=1`: repeated snapshots queued | toolkit wip 983d8daa | boot pair 1: 28.17 against 27.30 fps |
+| `PS3RECOMP_ENG_BE_THREAD_PRESENTQ=1`: the present queued to the recording thread | toolkit wip 759bcc7a | queued (ab_pq) |
+| `VK_PRESENT_LAG=1`: a read-back present completed at the next present | toolkit wip 6d2230fb | queued (ab_lag) |
+| `[heat] frame work` line: CPU and GPU ms a frame every 10 s | port 8b2cf60 | |
+
+The present is split in the game: `port/main.cpp` calls
+`rsx_vulkan_backend_present()`, which is `present_begin` (the engine's
+present with `present_split` set) then `present_finish` (completion on the
+FIFO thread). PRESENTQ leaves the split out for a present it queues rather
+than moving it to the worker.
+
 ## Plan (HS's, adapted), each step measured on the tablet before and after
 
 1. **First build.** Configure and compile; fix what v0.20 + this port's
