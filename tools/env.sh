@@ -49,9 +49,14 @@ export AFRO_BUILD=${AFRO_BUILD:-$AFRO_ROOT/build/$AFRO_TITLE_ID$_afro_sfx}
 # (the interrupt check at each label) kept out: FMOD's mixer 1016 -> 1138 of
 # 1424, its mono-to-8-channel loop at LS 0x3A50 among them (0.97 -> 0.80 us a
 # block on the Mac). AFRO_SPU_PROMOTE_WIDE=0 keeps the plain rule.
+# SPU_LIFT_PROMOTE_VEC=1 keeps the promoted registers in a vector type rather
+# than the u128 union clang splits and spills (toolkit wip 70359608): 0x3A50
+# 0.69 -> 0.46 us, 0x13E50 0.76-0.81 of before, same registers and local store.
+# AFRO_SPU_PROMOTE_VEC=0 keeps the union.
 if [[ -n $_afro_sfx && ${AFRO_SPU_PROMOTE:-1} != 0 ]]; then
     export SPU_LIFT_PROMOTE_REGS=1 SPU_LIFT_DEFER_FLOAT=1
     if [[ ${AFRO_SPU_PROMOTE_WIDE:-1} != 0 ]]; then export SPU_LIFT_PROMOTE_WIDE=1; fi
+    if [[ ${AFRO_SPU_PROMOTE_VEC:-1} != 0 ]]; then export SPU_LIFT_PROMOTE_VEC=1; fi
 fi
 # The lifted SPU images and their registration TUs (never committed).
 export AFRO_SPU=${AFRO_SPU:-$AFRO_ROOT/port/spu$_afro_sfx}
