@@ -469,6 +469,15 @@ void afro_android_setup(int* argc, char*** argv)
      * 17.4-18.6 either way, same top temperature; 10 screenshots per run
      * correct, no Vulkan error. */
     set_default("PS3RECOMP_ENG_BE_THREAD_SNAPQ", "1");
+    /* PS3RECOMP_ENG_BE_THREAD_PRESENTQ=1 (toolkit 759bcc7a): the present is
+     * queued to the recording thread too, so the engine's thread goes on to
+     * the next frame instead of waiting for the last one to be recorded and
+     * submitted. In-run A/B, 600 s, village fight: fps paired +0.56 (t 2.6),
+     * FIFO thread CPU per frame -13.8%, worst 5 s no worse, no Vulkan error,
+     * screenshots correct. Tested with the 32 MB ring: a frame queues ~16.5 MB
+     * and the engine now runs a frame ahead. */
+    set_default("PS3RECOMP_ENG_BE_THREAD_PRESENTQ", "1");
+    set_default("PS3RECOMP_ENG_BE_THREAD_MB", "32");
     /* Vertex path: PS3RECOMP_ENG_REFS_MEMO=1 keeps a draw's attribute
      * reference list while its registers stay, PS3RECOMP_VTX_FETCH_SIMD=1
      * decodes vertex attributes with NEON (same bytes, the toolkit's tests).
