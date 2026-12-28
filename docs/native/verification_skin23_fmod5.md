@@ -38,3 +38,18 @@ What the corrections fixed (the first drafts):
 
 None of the seven issues DMA or channel operations, so the on-device check
 mode can check all of them. They stay off by default until it has.
+
+## Third batch: skin4 and mix8_38e0
+
+| routine | lifted function | verdict | realistic give-ups | Mac speed-up |
+|---|---|---|---|---|
+| skin4 | job_8B2B func_000035A0 | ABI-live exact as written, ~200k calls | 0 | 7.3-8.0x |
+| mix8_8 | spu_0001 func_000038E0 | corrected, then ABI-live exact, 300k calls | 0 | 6.0x |
+
+The first mix8_38e0 draft loaded the two gain vectors in order 0..3; the
+lifted prologue places gain j in word slot ((r1 >> 2) + j) & 3 (shufb with
+spu_cwd(r1, ...)), so with r1 & 0xC nonzero the channels came out rotated
+(r1 0x3FFE4: lifted 4 1 2 3 8 5 6 7, draft 1 2 3 4 5 6 7 8). The ABI keeps
+r1 16-aligned, so the game should never hit it; the corrected routine places
+the gains the lifted way at no cost. Planted bugs caught: skin4 18 of 18,
+mix8_38e0 11 of 11. Both off until the tablet check.
