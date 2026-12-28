@@ -478,6 +478,18 @@ void afro_android_setup(int* argc, char*** argv)
      * stays off. */
     set_default("PS3RECOMP_ENG_REFS_MEMO", "1");
     set_default("PS3RECOMP_VTX_FETCH_SIMD", "1");
+    /* Engine decode memos (toolkit 6dc990f2..949e5688): a draw whose surface,
+     * render state, texture bindings or texture key words did not change keeps
+     * the previous answer. Check run with every memo at 2 (recompute and
+     * compare), 300 s: 56.6M kept answers, 0 stale. In-run A/Bs, 600 s, FIFO
+     * thread CPU per frame: SURFMEMO -1.6%, RSMEMO -2.6%, TEXSKIP -1.8%,
+     * TEXKEY -4.6% (fps paired +0.36), all five together -4.6% (fps +0.48);
+     * no Vulkan error, screenshots correct. PS3RECOMP_ENG_VPDRAW measured +2.0%
+     * CPU and stays off. */
+    set_default("PS3RECOMP_ENG_SURFMEMO", "1");
+    set_default("PS3RECOMP_ENG_RSMEMO", "1");
+    set_default("PS3RECOMP_ENG_TEXSKIP", "1");
+    set_default("PS3RECOMP_ENG_TEXKEY", "1");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
