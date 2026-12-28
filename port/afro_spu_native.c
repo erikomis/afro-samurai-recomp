@@ -33,17 +33,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_SKIN2 = 2, AFRO_NATIVE_SKIN3 = 3, AFRO_NATIVE_POWF4 = 4, AFRO_NATIVE_MIX8 = 5, AFRO_NATIVE_N };
-static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "skin3", "powf4", "mix8" };
+enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_SKIN2 = 2, AFRO_NATIVE_SKIN3 = 3, AFRO_NATIVE_POWF4 = 4, AFRO_NATIVE_MIX8 = 5, AFRO_NATIVE_SYNTH = 6, AFRO_NATIVE_DCT64 = 7, AFRO_NATIVE_RESAMP = 8, AFRO_NATIVE_GETBITS = 9, AFRO_NATIVE_BIQUAD = 10, AFRO_NATIVE_N };
+static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "skin3", "powf4", "mix8", "synth", "dct64", "resamp", "getbits", "biquad" };
 /* Dead stack frame below r1 on entry that each lifted function uses for spills
  * and callee-saved backups; a native routine leaves it untouched. */
-static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u };
+static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u, 0x270u, 0x120u, 0u, 0u, 0x240u };
 /* Check mode runs the native routine on a copy of ctx, but DMA it issues goes to
  * the real main memory, before the lifted call reads it again: a routine that
  * DMAs (the reverb: delay lines in main memory) cannot be checked that way and
  * would disturb the sound. Those stay lifted in check mode; their proof is the
  * two-world Mac harness (docs/native/). */
-static const unsigned char k_device_check[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1 };
+static const unsigned char k_device_check[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+/* Return value in r3: 0 = void (r3 dead), 1 = full 16-byte r3, 2 = scalar word 0 (r3._u32[0]). */
+static const unsigned char k_has_ret[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1 };   /* getbits: all four r3 lanes, as the lifted code leaves them */
 
 /* The routines: 1 done, 0 nothing written, -1 absent stub (falls back to
  * lifted and clears its bit so check mode never copies ctx for it). Weak
@@ -55,6 +57,11 @@ __attribute__((weak)) int afro_native_skin2_8b2b(spu_context* ctx)  { (void)ctx;
 __attribute__((weak)) int afro_native_skin3_8b2b(spu_context* ctx)  { (void)ctx; return -1; }
 __attribute__((weak)) int afro_native_powf4_0001(spu_context* ctx)  { (void)ctx; return -1; }
 __attribute__((weak)) int afro_native_mix8_3a50(spu_context* ctx)   { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_synth_0001(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_dct64_0001(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_resamp_0001(spu_context* ctx) { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_getbits_0001(spu_context* ctx){ (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_biquad_0011(spu_context* ctx) { (void)ctx; return -1; }
 typedef int (*afro_native_fn)(spu_context*);
 static afro_native_fn k_fns[AFRO_NATIVE_N];
 
@@ -90,16 +97,29 @@ static void native_init(void)
     k_fns[AFRO_NATIVE_SKIN3] = afro_native_skin3_8b2b;
     k_fns[AFRO_NATIVE_POWF4] = afro_native_powf4_0001;
     k_fns[AFRO_NATIVE_MIX8] = afro_native_mix8_3a50;
+    k_fns[AFRO_NATIVE_SYNTH] = afro_native_synth_0001;
+    k_fns[AFRO_NATIVE_DCT64] = afro_native_dct64_0001;
+    k_fns[AFRO_NATIVE_RESAMP] = afro_native_resamp_0001;
+    k_fns[AFRO_NATIVE_GETBITS] = afro_native_getbits_0001;
+    k_fns[AFRO_NATIVE_BIQUAD] = afro_native_biquad_0011;
     for (int i = 0; i < AFRO_NATIVE_N; i++) if (!k_fns[i]) want &= ~(1u << i);
     s_wanted = want;
     const char* cap = getenv("AFRO_SPU_NATIVE_CHECK_CAP");
     if (cap && *cap) s_check_cap = (unsigned)strtoul(cap, NULL, 10);
     __atomic_store_n(&s_mode, mode, __ATOMIC_RELEASE);
-    fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, powf4 %s, mix8 %s, reverb %s)\n",
+    fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, powf4 %s, mix8 %s, synth %s, dct64 %s, resamp %s, getbits %s, biquad %s, reverb %s)\n",
             mode == 0 ? "off" : mode == 1 ? "on" : "check",
-            (want & 1u) ? "yes" : "no", (want & 4u) ? "yes" : "no",
-            (want & 8u) ? "yes" : "no", (want & 16u) ? "yes" : "no",
-            (want & 32u) ? "yes" : "no", (want & 2u) ? "yes" : "no");
+            (want & (1u << AFRO_NATIVE_SKIN)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_SKIN2)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_SKIN3)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_POWF4)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_MIX8)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_SYNTH)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_DCT64)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_RESAMP)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_GETBITS)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_BIQUAD)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_REVERB)) ? "yes" : "no");
 }
 
 /* Check mode: per routine, calls compared / differing / given up. */
@@ -163,7 +183,8 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
     }
 
     /* Check: the native routine on a copy, the lifted function on ctx (kept). */
-    const uint32_t sp_entry = ctx->gpr[1]._u32[0] & (SPU_LS_SIZE - 1u);
+    uint32_t sp_entry = ctx->gpr[1]._u32[0] & (SPU_LS_SIZE - 1u);
+    if (sp_entry == 0) sp_entry = SPU_LS_SIZE;   /* sp 0x40000: the frame is the LS top, not [0, ...) */
     spu_context* copy = (spu_context*)malloc(sizeof *copy);
     if (!copy) return 0;
     memcpy(copy, ctx, sizeof *copy);
@@ -194,13 +215,13 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
                 if (copy->ls_store[o] != ctx->ls_store[o]) { off = (int)o; break; }
         }
         if (off < 0) {
-            /* Only ABI-live registers: LR (r0), SP (r1), return value (r3),
-             * and callee-saved r80..r127. Caller-saved r2, r4..r79 are dead. */
-            static const int k_live[] = { 0, 1, 3 };
-            for (int k = 0; k < 3; k++) {
-                const int r = k_live[k];
-                if (memcmp(&copy->gpr[r], &ctx->gpr[r], 16)) { off = 0x40000 + r; break; }
-            }
+            /* Only ABI-live registers: LR (r0), SP (r1), return value (r3 if
+             * non-void: 1 = full 16B, 2 = scalar word 0), and callee-saved
+             * r80..r127. Caller-saved r2, r4..r79 (and r3 for void) are dead. */
+            if (memcmp(&copy->gpr[0], &ctx->gpr[0], 16)) off = 0x40000 + 0;
+            else if (memcmp(&copy->gpr[1], &ctx->gpr[1], 16)) off = 0x40000 + 1;
+            else if (k_has_ret[id] == 1 && memcmp(&copy->gpr[3], &ctx->gpr[3], 16)) off = 0x40000 + 3;
+            else if (k_has_ret[id] == 2 && copy->gpr[3]._u32[0] != ctx->gpr[3]._u32[0]) off = 0x40000 + 3;
             for (int r = 80; off < 0 && r < 128; r++)
                 if (memcmp(&copy->gpr[r], &ctx->gpr[r], 16)) { off = 0x40000 + r; break; }
         }

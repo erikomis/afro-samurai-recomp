@@ -268,6 +268,12 @@ if(SPU_SOURCES)
     if(NOT AFRO_SPU_LS_DIAG)
         set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
     endif()
+    # native_powf4_0001.c only needs to return r3 (caller never reads r2,
+    # r4..r79, and afro_spu_native.c check mode only compares ABI-live regs).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/native/native_powf4_0001.c")
+        set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/native/native_powf4_0001.c"
+            APPEND PROPERTY COMPILE_DEFINITIONS AFRO_NATIVE_POWF4_R3_ONLY)
+    endif()
     if(ANDROID)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")

@@ -1,18 +1,17 @@
 # Native SPU routines not yet verified (not compiled)
 
-port/CMakeLists.txt compiles only port/native/*.c. The files here were written
-as first drafts and are kept out of the build until each one has been checked
-against its lifted function:
+port/CMakeLists.txt compiles only port/native/*.c. All earlier drafts have been
+replaced by bit-exact native routines in port/native/:
 
-- `spu_skin_8b2b.c`: skinning job, 1-bone (func_00000380), 2-bone
-  (func_00001430) and 3-bone (func_000029A0). Normalises with `1.0f / sqrtf`
-  instead of the SPU's frsqest + Newton steps, so it is not bit-exact. It also
-  calls `spu_mpyui`, which is not declared, so it does not compile. The 1-bone
-  case is covered by the exact routine in port/native/native_skin_8b2b.c.
+- `native_skin_8b2b.c`, `native_skin2_8b2b.c`, `native_skin3_8b2b.c` (1-, 2-,
+  and 3-bone skinning in `job_8B2B4776E3A079D8`)
+- `native_reverb_0017.c` (FMOD reverb plugin)
+- `native_biquad_0011.c` (FMOD 4th-order cascaded biquad DSP plugin)
+- `native_powf4_0001.c`, `native_mix8_3a50.c`, `native_synth_0001.c`,
+  `native_dct64_0001.c`, `native_resamp_0001.c`, and `native_getbits_0001.c`
+  (FMOD SPU mixer: powf4, mono-to-8ch, MP3 polyphase synthesis, MP3 32->64
+  DCT-II, linear resampler, and MP3 bitstream getbits)
 
-The FMOD powf4 and mono-to-8 mixer drafts were replaced by exact routines
-(port/native/native_powf4_0001.c, native_mix8_3a50.c).
-
-To bring one in: make it exact (or measure its error and accept it on
-purpose), pass `AFRO_SPU_NATIVE=check` on the tablet with 0 differences, then
-move it to port/native/.
+Keep new unverified drafts here until they are bit-exact (or have measured,
+accepted error) and pass `AFRO_SPU_NATIVE=check` on the tablet with 0
+differences, then move them to port/native/.
