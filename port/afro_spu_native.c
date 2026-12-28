@@ -31,13 +31,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_N };
-static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb" };
+enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_SKIN2 = 2, AFRO_NATIVE_SKIN3 = 3, AFRO_NATIVE_POWF4 = 4, AFRO_NATIVE_MIX8 = 5, AFRO_NATIVE_N };
+static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "skin3", "powf4", "mix8" };
+/* Dead stack frame below r1 on entry that each lifted function uses for spills
+ * and callee-saved backups; a native routine leaves it untouched. */
+static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u };
 
-/* The routines: 1 done, 0 nothing written. Weak references: a build without
- * port/native/ links, the pointer is null and the function stays lifted. */
-extern int afro_native_skin_8b2b(spu_context* ctx) __attribute__((weak));
-extern int afro_native_reverb_0017(spu_context* ctx) __attribute__((weak));
+/* The routines: 1 done, 0 nothing written, -1 absent stub (falls back to
+ * lifted and clears its bit so check mode never copies ctx for it). Weak
+ * definitions here let every platform (Android ELF and macOS Mach-O) link
+ * cleanly even when only a subset of port/native/ routines exists. */
+__attribute__((weak)) int afro_native_skin_8b2b(spu_context* ctx)   { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_reverb_0017(spu_context* ctx) { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_skin2_8b2b(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_skin3_8b2b(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_powf4_0001(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_mix8_3a50(spu_context* ctx)   { (void)ctx; return -1; }
 typedef int (*afro_native_fn)(spu_context*);
 static afro_native_fn k_fns[AFRO_NATIVE_N];
 
@@ -57,18 +66,29 @@ static void native_init(void)
         else if (!strncmp(e, "check", 5)) { mode = 2; }
         else {
             mode = 1; want = 0;
-            for (int i = 0; i < AFRO_NATIVE_N; i++) if (strstr(e, k_names[i])) want |= 1u << i;
+            /* comma-separated names, each matched whole ("skin" is not "skin2") */
+            for (const char* p = e; *p; ) {
+                const size_t n = strcspn(p, ",");
+                for (int i = 0; i < AFRO_NATIVE_N; i++)
+                    if (strlen(k_names[i]) == n && !strncmp(p, k_names[i], n)) want |= 1u << i;
+                p += n + (p[n] == ',');
+            }
         }
     }
     k_fns[AFRO_NATIVE_SKIN] = afro_native_skin_8b2b;
     k_fns[AFRO_NATIVE_REVERB] = afro_native_reverb_0017;
+    k_fns[AFRO_NATIVE_SKIN2] = afro_native_skin2_8b2b;
+    k_fns[AFRO_NATIVE_SKIN3] = afro_native_skin3_8b2b;
+    k_fns[AFRO_NATIVE_POWF4] = afro_native_powf4_0001;
+    k_fns[AFRO_NATIVE_MIX8] = afro_native_mix8_3a50;
     for (int i = 0; i < AFRO_NATIVE_N; i++) if (!k_fns[i]) want &= ~(1u << i);
     s_wanted = want;
     __atomic_store_n(&s_mode, mode, __ATOMIC_RELEASE);
-    fprintf(stderr, "[spu-native] %s (skin %s, reverb %s; routines %s/%s)\n",
+    fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, powf4 %s, mix8 %s, reverb %s)\n",
             mode == 0 ? "off" : mode == 1 ? "on" : "check",
-            (want & 1u) ? "yes" : "no", (want & 2u) ? "yes" : "no",
-            k_fns[0] ? "linked" : "absent", k_fns[1] ? "linked" : "absent");
+            (want & 1u) ? "yes" : "no", (want & 4u) ? "yes" : "no",
+            (want & 8u) ? "yes" : "no", (want & 16u) ? "yes" : "no",
+            (want & 32u) ? "yes" : "no", (want & 2u) ? "yes" : "no");
 }
 
 /* Check mode: per routine, calls compared / differing / given up. */
@@ -100,16 +120,29 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
 {
     int mode = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
     if (__builtin_expect(mode < 0, 0)) { native_init(); mode = s_mode; }
-    if (mode == 0 || t_in_check || (unsigned)id >= AFRO_NATIVE_N || !(s_wanted & (1u << id))) return 0;
-    if (mode == 1)
-        return __atomic_load_n(&g_afro_spu_native_ab, __ATOMIC_RELAXED) ? k_fns[id](ctx) : 0;
+    if (mode == 0 || (unsigned)id >= AFRO_NATIVE_N || !(s_wanted & (1u << id))) return 0;
+    if (mode == 1) {
+        if (!__atomic_load_n(&g_afro_spu_native_ab, __ATOMIC_RELAXED)) return 0;
+        const int r = k_fns[id](ctx);
+        if (r < 0) { s_wanted &= ~(1u << id); return 0; }
+        return r;
+    }
+    /* Only mode == 2 (check) touches _Thread_local t_in_check, keeping
+     * __tlsdesc_dynamic completely off the hot path in a dlopen'd libmain.so. */
+    if (t_in_check) return 0;
 
     /* Check: the native routine on a copy, the lifted function on ctx (kept). */
+    const uint32_t sp_entry = ctx->gpr[1]._u32[0] & (SPU_LS_SIZE - 1u);
     spu_context* copy = (spu_context*)malloc(sizeof *copy);
     if (!copy) return 0;
     memcpy(copy, ctx, sizeof *copy);
     copy->ls = copy->ls_store + (ctx->ls - ctx->ls_store);   /* a job's LS is its own store */
     const int done = ctx->ls == ctx->ls_store ? k_fns[id](copy) : 0;
+    if (done < 0) {
+        free(copy);
+        s_wanted &= ~(1u << id);
+        return 0;
+    }
     t_in_check = 1;
     lifted(ctx);
     t_in_check = 0;
@@ -118,10 +151,27 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
         __atomic_fetch_add(&s_gave[id], 1ull, __ATOMIC_RELAXED);
     } else {
         int off = -1;
-        if (memcmp(copy->ls_store, ctx->ls_store, SPU_LS_SIZE)) {
-            for (int o = 0; o < SPU_LS_SIZE; o++) if (copy->ls_store[o] != ctx->ls_store[o]) { off = o; break; }
-        } else if (memcmp(copy->gpr, ctx->gpr, sizeof ctx->gpr)) {
-            for (int r = 0; r < 128; r++) if (memcmp(&copy->gpr[r], &ctx->gpr[r], 16)) { off = 0x40000 + r; break; }
+        /* Skip the callee's dead stack frame [sp_lo, sp_entry) below SP. */
+        const uint32_t frame = k_stack_frame[id];
+        const uint32_t sp_lo = sp_entry > frame ? sp_entry - frame : 0u;
+        if (sp_lo > 0 && memcmp(copy->ls_store, ctx->ls_store, sp_lo)) {
+            for (uint32_t o = 0; o < sp_lo; o++) if (copy->ls_store[o] != ctx->ls_store[o]) { off = (int)o; break; }
+        }
+        if (off < 0 && sp_entry < SPU_LS_SIZE &&
+            memcmp(copy->ls_store + sp_entry, ctx->ls_store + sp_entry, SPU_LS_SIZE - sp_entry)) {
+            for (uint32_t o = sp_entry; o < SPU_LS_SIZE; o++)
+                if (copy->ls_store[o] != ctx->ls_store[o]) { off = (int)o; break; }
+        }
+        if (off < 0) {
+            /* Only ABI-live registers: LR (r0), SP (r1), return value (r3),
+             * and callee-saved r80..r127. Caller-saved r2, r4..r79 are dead. */
+            static const int k_live[] = { 0, 1, 3 };
+            for (int k = 0; k < 3; k++) {
+                const int r = k_live[k];
+                if (memcmp(&copy->gpr[r], &ctx->gpr[r], 16)) { off = 0x40000 + r; break; }
+            }
+            for (int r = 80; off < 0 && r < 128; r++)
+                if (memcmp(&copy->gpr[r], &ctx->gpr[r], 16)) { off = 0x40000 + r; break; }
         }
         if (off >= 0) {
             if (__atomic_fetch_add(&s_diff[id], 1ull, __ATOMIC_RELAXED) == 0) s_first_off[id] = off;

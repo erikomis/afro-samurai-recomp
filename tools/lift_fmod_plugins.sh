@@ -70,3 +70,6 @@ with open(f"{spudir}/fmodplug_register.c", "w") as f:
     f.write("    spu_begin_image(0);\n}\n")
 print(f"{len(plugs)} plugin(s) lifted")
 PYEOF
+
+# The native-routine switch lines (port/afro_spu_native.c) in the fresh lift.
+"$PY" "$AFRO_ROOT/tools/apply_spu_native.py" --dir "$AFRO_SPU" --only-present

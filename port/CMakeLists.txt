@@ -203,6 +203,17 @@ elseif(PORT_ENABLE_SPU)
                 message(STATUS "  (no ${gen} -- not registered)")
             endif()
         endforeach()
+        # Native C/NEON replacements for the heaviest lifted SPU functions
+        # (port/afro_spu_native.c + port/native/*.c, switched by AFRO_SPU_NATIVE).
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/afro_spu_native.c")
+            list(APPEND SPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/afro_spu_native.c")
+            file(GLOB AFRO_SPU_NATIVE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native/*.c")
+            if(AFRO_SPU_NATIVE_SOURCES)
+                list(APPEND SPU_SOURCES ${AFRO_SPU_NATIVE_SOURCES})
+                list(LENGTH AFRO_SPU_NATIVE_SOURCES _sn_n)
+                message(STATUS "SPU native:      ${_sn_n} routine(s) in port/native/")
+            endif()
+        endif()
     else()
         message(STATUS "Lifted SPU:      none found in ${SPU_DIR}")
     endif()
@@ -397,6 +408,19 @@ if(ANDROID)
     if(NOT AFRO_ANDROID_SSP)
         target_compile_options(${PROJECT_NAME} PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
         target_compile_options(ps3recomp_runtime PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+    endif()
+
+    # ThinLTO on the runtime and SPU TUs only (never the huge PPU chunks):
+    # enables cross-TU inlining across RSX draw engine, Vulkan backend, SPU MFC
+    # and channel helpers without multi-hour PPU rebuilds.
+    option(AFRO_ANDROID_LTO "Android: ThinLTO on ps3recomp_runtime and SPU sources" OFF)
+    if(AFRO_ANDROID_LTO)
+        target_compile_options(ps3recomp_runtime PRIVATE -flto=thin)
+        if(SPU_SOURCES)
+            set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-flto=thin")
+        endif()
+        target_link_options(${PROJECT_NAME} PRIVATE -flto=thin)
+        message(STATUS "ThinLTO:         on (runtime + SPU)")
     endif()
 
     # Profile-guided optimization (tools/android/pgo.sh). The lifted code is

@@ -135,6 +135,8 @@ extern "C" __attribute__((weak)) int64_t rsx_vk_gpu_frame_ns(void);
  * one links, and then none of this runs. */
 extern "C" __attribute__((visibility("hidden"))) int g_afro_ppu_hot = 1;
 extern "C" __attribute__((weak)) int afro_ppu_hot_count(void);
+/* port/afro_spu_native.c's A/B half; weak so builds without it link too. */
+extern "C" __attribute__((weak)) int g_afro_spu_native_ab;
 
 namespace {
 
@@ -234,10 +236,10 @@ bool s_help_mode_read;
 Pending s_pend[kPendMax];
 unsigned s_pend_head, s_pend_n;
 bool s_actual_late;
-/* The main PPU thread's CPU clock, and its reading at the last frame. */
-clockid_t s_main_clock, s_rsx_clock;
-bool s_main_clock_ok, s_rsx_clock_ok, s_actual_wall, s_actual_main, s_wd2 = true;
-int64_t s_main_cpu_prev, s_rsx_cpu_prev, s_frame_start_ns;
+/* The critical threads' CPU clocks, and their readings at the last frame. */
+clockid_t s_main_clock, s_rsx_clock, s_be_clock;
+bool s_main_clock_ok, s_rsx_clock_ok, s_be_clock_ok, s_actual_wall, s_actual_main, s_wd2 = true;
+int64_t s_main_cpu_prev, s_rsx_cpu_prev, s_be_cpu_prev, s_frame_start_ns;
 /* The thermal ease factor on the critical target (1.0: none). */
 double s_ease = 1.0;
 WorkDur* s_wd;
@@ -356,8 +358,8 @@ void init_locked()
     fprintf(stderr, "[adpf] actual = %s, report%s, helpers %s, load hints %s\n",
             s_actual_wall || !s_main_clock_ok ? "wall time between presents"
             : s_actual_main ? "main PPU thread CPU time"
-            : s_actual_late ? "busier of main PPU / RSX FIFO CPU time, wall time for a late frame"
-            : "busier of main PPU / RSX FIFO CPU time",
+            : s_actual_late ? "busier of main PPU / RSX FIFO / RSX record CPU time, wall time for a late frame"
+            : "busier of main PPU / RSX FIFO / RSX record CPU time",
             s_wd2 ? (rsx_vk_gpu_frame_ns ? "ActualWorkDuration2 (cpu, gpu from timestamps)"
                                          : "ActualWorkDuration2 (cpu, gpu 0)") : "ActualWorkDuration",
             s_help_mode == HELP_EFFICIENT ? (s_api.setPreferPowerEfficiency ? "power-efficient session"
@@ -395,24 +397,37 @@ bool ensure(Group& g, int64_t target_ns)
     return true;
 }
 
-/* Once a second, from the monitor thread, under s_mu: workers past their
- * probation join the helpers, ended threads leave, and a session whose list
- * changed is told (setThreads, API 34: a call into the system, so never on
- * the frame's own threads and never more than once a second). The system
- * refuses the whole list when one thread ended since the check above; the
- * list stays dirty and the next pass sends it again. */
+/* Once a second, from the monitor thread: workers past their probation join
+ * the helpers, ended threads leave, and a session whose list changed is told
+ * (setThreads, API 34: a call into the system, so never on the frame's own
+ * threads and never more than once a second). Alive checks on expired
+ * probation TIDs run outside s_mu so a burst of short-lived SPURS helpers
+ * never stalls afro_android_frame. */
 void sync_threads(int64_t now)
 {
-    if (s_down) return;
-    while (s_pend_n && now - s_pend[s_pend_head].t_ns >= kProbationNs) {
-        const int32_t tid = s_pend[s_pend_head].tid;
-        s_pend_head = (s_pend_head + 1) % kPendMax;
-        s_pend_n--;
-        if (tid > 0 && alive(tid)) {
-            bool crit = false;
-            for (int i = 0; i < s_crit.ntids; i++) crit |= s_crit.tids[i] == tid;
-            if (!crit) add(s_help_mode == HELP_CRITICAL ? s_crit : s_help, tid);
+    int32_t expired[kPendMax];
+    int n_exp = 0;
+    {
+        std::lock_guard<std::mutex> lk(s_mu);
+        if (s_down) return;
+        while (s_pend_n && now - s_pend[s_pend_head].t_ns >= kProbationNs) {
+            const int32_t tid = s_pend[s_pend_head].tid;
+            s_pend_head = (s_pend_head + 1) % kPendMax;
+            s_pend_n--;
+            if (tid > 0 && n_exp < kPendMax) expired[n_exp++] = tid;
         }
+    }
+    int n_alive = 0;
+    for (int i = 0; i < n_exp; i++)
+        if (alive(expired[i])) expired[n_alive++] = expired[i];
+
+    std::lock_guard<std::mutex> lk(s_mu);
+    if (s_down) return;
+    for (int i = 0; i < n_alive; i++) {
+        const int32_t tid = expired[i];
+        bool crit = false;
+        for (int j = 0; j < s_crit.ntids; j++) crit |= s_crit.tids[j] == tid;
+        if (!crit) add(s_help_mode == HELP_CRITICAL ? s_crit : s_help, tid);
     }
     for (Group* g : { &s_crit, &s_help }) {
         prune(*g);
@@ -504,6 +519,14 @@ void ppu_hot_refresh()
     const int v = s_ppu_hot_env && rsx_ab_on_knob("AFRO_PPU_HOT", &s_ppu_hot_ab) ? 1 : 0;
     if (__atomic_load_n(&g_afro_ppu_hot, __ATOMIC_RELAXED) != v)
         __atomic_store_n(&g_afro_ppu_hot, v, __ATOMIC_RELAXED);
+}
+
+int s_spu_native_ab = -1;
+void spu_native_refresh()
+{
+    const int v = rsx_ab_on_knob("AFRO_SPU_NATIVE", &s_spu_native_ab) ? 1 : 0;
+    if (__atomic_load_n(&g_afro_spu_native_ab, __ATOMIC_RELAXED) != v)
+        __atomic_store_n(&g_afro_spu_native_ab, v, __ATOMIC_RELAXED);
 }
 std::mutex s_pl_mu;
 PlThread s_pl_threads[kPlMaxThreads];
@@ -771,6 +794,8 @@ void* monitor(void*)
     uint32_t prev_presents = s_presents.load();
     int64_t prev_t = mono_ns();
     int above = 0, below = 0;   /* consecutive 1 s windows over / under the vote limits */
+    float last_headroom = -1.f;
+    unsigned headroom_nans = 0;
     for (;;) {
         usleep(100000);
         if (s_down) break;
@@ -809,13 +834,14 @@ void* monitor(void*)
             if (ph != pl_last) { if (pl_last >= 0) pl_sweep(); pl_last = ph; }
         }
         if (afro_ppu_hot_count) ppu_hot_refresh();   /* AFRO_PPU_HOT's A/B half */
+        if (&g_afro_spu_native_ab) spu_native_refresh();
         if (++tick % 10) continue;   /* once a second from here */
-        { std::lock_guard<std::mutex> lk(s_mu); sync_threads(now); }
+        sync_threads(now);
         if (tick % 600 == 0) {
             std::lock_guard<std::mutex> lk(s_mu);
-            fprintf(stderr, "[adpf] threads: critical %d, helpers %d, on probation %u | setThreads %u+%u (refused %u+%u)\n",
+            fprintf(stderr, "[adpf] threads: critical %d, helpers %d, on probation %u | setThreads %u+%u (refused %u+%u) | headroom %.2f (nan %u)\n",
                     s_crit.ntids, s_help.ntids, s_pend_n, s_crit.set_calls, s_help.set_calls,
-                    s_crit.set_refused, s_help.set_refused);
+                    s_crit.set_refused, s_help.set_refused, last_headroom, headroom_nans);
         }
         if (tick % 20 == 0) pl_sweep();
         if (s_schedstat && tick % 100 == 0) schedstat_report(10.0);
@@ -825,20 +851,25 @@ void* monitor(void*)
 
         if (vote_auto) {
             above = fps >= 29.5 ? above + 1 : 0;
-            below = fps < 27.5 ? below + 1 : 0;
-            if (!voted && above >= 2) { vote(30.f); voted = true; }
-            else if (voted && below >= 2) { vote(0.f); voted = false; }
+            below = fps < 27.0 ? below + 1 : 0;
+            if (!voted && above >= 3) { vote(30.f); voted = true; }
+            else if (voted && below >= 4) { vote(0.f); voted = false; }
         }
 
-        if (s_thm) {
+        /* AThermal_getThermalHeadroom rate-limits callers at ~1 s (returning
+         * NaN if called too often); poll every 5 s so readings stay valid. */
+        if (s_thm && tick % 50 == 0) {
             const float h = s_th.headroom(s_thm, 10);
             if (h == h) {   /* NaN when asked too often or unsupported */
+                last_headroom = h;
                 std::lock_guard<std::mutex> lk(s_mu);
                 const double want = h >= ease_at ? 1.0 + ease_pct / 100.0 : h < 0.75 ? 1.0 : s_ease;
                 if (want != s_ease) {
                     fprintf(stderr, "[heat] headroom %.2f (10 s forecast): critical target x%.2f\n", h, want);
                     s_ease = want;
                 }
+            } else {
+                headroom_nans++;
             }
         }
     }
@@ -929,9 +960,15 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
         return d;
     };
     if (s_main_clock_ok) cpu_ns = delta(s_main_clock, s_main_cpu_prev);
-    if (s_rsx_clock_ok && !s_actual_main) {
-        const int64_t r = delta(s_rsx_clock, s_rsx_cpu_prev);
-        if (r > cpu_ns) cpu_ns = r;
+    if (!s_actual_main) {
+        if (s_rsx_clock_ok) {
+            const int64_t r = delta(s_rsx_clock, s_rsx_cpu_prev);
+            if (r > cpu_ns) cpu_ns = r;
+        }
+        if (s_be_clock_ok) {
+            const int64_t b = delta(s_be_clock, s_be_cpu_prev);
+            if (b > cpu_ns) cpu_ns = b;
+        }
     }
     const int64_t start = s_frame_start_ns;
     s_frame_start_ns = now;
@@ -1068,6 +1105,7 @@ extern "C" void ps3_android_rsx_backend_thread(void)
     prctl(PR_SET_NAME, "rsx record", 0, 0, 0);
     prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
     std::lock_guard<std::mutex> lk(s_mu);
+    s_be_clock_ok = pthread_getcpuclockid(pthread_self(), &s_be_clock) == 0;
     const int32_t tid = (int32_t)syscall(SYS_gettid);
     add(s_crit, tid);
     drop(s_help, tid);

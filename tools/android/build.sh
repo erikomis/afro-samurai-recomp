@@ -164,9 +164,10 @@ if [ ! -f "$ABUILD/build.ninja" ] || [ "$1" = "--configure" ]; then
         -DAFRO_SDL2_SOURCE="$SDL2" -DAFRO_GLSLANG_SOURCE="$GLSLANG" \
         -DPython3_EXECUTABLE="$PY" \
         -DAFRO_PGO="${AFRO_PGO:-}" -DAFRO_PGO_PROFILE="${AFRO_PGO_PROFILE:-}" -DAFRO_PGO_SCOPE="${AFRO_PGO_SCOPE:-all}" \
+        -DAFRO_ANDROID_LTO="${AFRO_ANDROID_LTO:-OFF}" \
         > "$AFRO_ROOT/cache/android-configure.log" 2>&1 \
         || { tail -30 "$AFRO_ROOT/cache/android-configure.log"; exit 1; }
-    grep -E "SDL2:|Vulkan:|Shaders:|Lifted|HLE NID|fiber|Fiber|PGO" "$AFRO_ROOT/cache/android-configure.log"
+    grep -E "SDL2:|Vulkan:|Shaders:|Lifted|HLE NID|fiber|Fiber|PGO|ThinLTO|SPU native" "$AFRO_ROOT/cache/android-configure.log"
     [ "$1" = "--configure" ] && exit 0
 fi
 

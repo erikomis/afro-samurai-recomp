@@ -14,6 +14,8 @@ lines too.
     apply_spu_native.py [--dir port/spu-v20]   apply (idempotent)
     apply_spu_native.py --check                report, change nothing
     apply_spu_native.py --revert               take the lines out
+    apply_spu_native.py --only-present         skip images not lifted yet
+                                               (what the lift scripts pass)
 
 Exit status 0 done (or already as asked), 1 a function was not found (nothing
 is written then).
@@ -26,8 +28,12 @@ import sys
 
 # id: AFRO_NATIVE_* in port/afro_spu_native.c
 SITES = [
-    (0, "job_8B2B4776E3A079D8", "job_8B2B4776E3A079D8_spu_func_00000380"),        # skinning job
+    (0, "job_8B2B4776E3A079D8", "job_8B2B4776E3A079D8_spu_func_00000380"),        # skinning 1-bone
     (1, "fmodplug_spu_0017_at_00884700", "fmodplug_spu_0017_at_00884700_spu_func_00000820"),  # FMOD reverb
+    (2, "job_8B2B4776E3A079D8", "job_8B2B4776E3A079D8_spu_func_00001430"),        # skinning 2-bone
+    (3, "job_8B2B4776E3A079D8", "job_8B2B4776E3A079D8_spu_func_000029A0"),        # skinning 3-bone
+    (4, "spu_0001_at_00849D80", "spu_0001_at_00849D80_spu_func_0000F088"),        # FMOD mixer powf4
+    (5, "spu_0001_at_00849D80", "spu_0001_at_00849D80_spu_func_00003A50"),        # FMOD mixer mono->8ch
 ]
 MARK = "/* afro_spu_native */"
 
@@ -43,39 +49,50 @@ def main() -> int:
     ap.add_argument("--dir", default=os.path.join(here, "..", "port", "spu-v20"))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--revert", action="store_true")
+    ap.add_argument("--only-present", action="store_true")
     a = ap.parse_args()
 
-    plans = []
+    by_path: dict[str, tuple[list[str], list[tuple[int, bool, int, str]]]] = {}
     for i, img, fn in SITES:
         path = os.path.join(a.dir, img, "spu_recomp.c")
         if not os.path.exists(path):
+            if a.only_present:
+                continue
             print(f"apply_spu_native: {path}: missing")
             return 1
-        with open(path) as f:
-            lines = f.readlines()
+        if path not in by_path:
+            with open(path) as f:
+                by_path[path] = (f.readlines(), [])
+        lines, edits = by_path[path]
         head = re.compile(r"^void (?:__attribute__\(\(weak\)\) )?" + re.escape(fn) + r"\(spu_context\* ctx\) \{\s*$")
         at = next((k for k, l in enumerate(lines) if head.match(l)), None)
         if at is None:
             print(f"apply_spu_native: {fn}: definition not found in {path}")
             return 1
         has = at + 1 < len(lines) and MARK in lines[at + 1]
-        plans.append((path, lines, at, has, i, fn))
+        edits.append((at, has, i, fn))
 
-    for path, lines, at, has, i, fn in plans:
-        state = "present" if has else "absent"
-        if a.check:
-            print(f"{fn}: {state}")
-            continue
-        if a.revert and has:
-            del lines[at + 1]
-        elif not a.revert and not has:
-            lines.insert(at + 1, line_for(i, fn))
-        else:
-            print(f"{fn}: already {state}")
-            continue
-        with open(path, "w") as f:
-            f.writelines(lines)
-        print(f"{fn}: {'removed' if a.revert else 'added'}")
+    for path, (lines, edits) in by_path.items():
+        changed = False
+        # Apply from bottom to top so earlier line indices stay valid.
+        for at, has, i, fn in sorted(edits, key=lambda e: e[0], reverse=True):
+            state = "present" if has else "absent"
+            if a.check:
+                print(f"{fn}: {state}")
+                continue
+            if a.revert and has:
+                del lines[at + 1]
+                changed = True
+                print(f"{fn}: removed")
+            elif not a.revert and not has:
+                lines.insert(at + 1, line_for(i, fn))
+                changed = True
+                print(f"{fn}: added")
+            else:
+                print(f"{fn}: already {state}")
+        if changed:
+            with open(path, "w") as f:
+                f.writelines(lines)
     return 0
 
 

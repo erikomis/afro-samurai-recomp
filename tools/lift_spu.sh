@@ -58,3 +58,6 @@ done
 
 "$PY" "$KIT/build_spu_workloads.py" --images "$IMG" \
     --lifted "$SPU" --out "$SPU/spu_workloads.c" --constructor --skip-lift
+
+# The native-routine switch lines (port/afro_spu_native.c) in the fresh lift.
+"$PY" "$AFRO_ROOT/tools/apply_spu_native.py" --dir "$AFRO_SPU" --only-present
