@@ -20,6 +20,8 @@
  *                               the first differing offset. Slow: a copy of
  *                               the whole context per call. The picture and
  *                               sound are the lifted function's.
+ *   AFRO_SPU_NATIVE_CHECK_CAP=N checked calls per routine per second in check
+ *                               mode (default 1000, 0 = every call)
  *   PS3RECOMP_AB_KNOB=AFRO_SPU_NATIVE  in-run A/B (port/afro_heat.cpp sets
  *                               g_afro_spu_native_ab from the A/B half).
  *
@@ -60,6 +62,7 @@ static afro_native_fn k_fns[AFRO_NATIVE_N];
 __attribute__((visibility("hidden"))) int g_afro_spu_native_ab = 1;
 
 static int s_mode = -1;          /* 0 off, 1 on, 2 check */
+static unsigned s_check_cap = 1000u;   /* checked calls per routine per second (0: all) */
 static unsigned s_wanted;        /* bit per routine */
 static void native_init(void)
 {
@@ -89,6 +92,8 @@ static void native_init(void)
     k_fns[AFRO_NATIVE_MIX8] = afro_native_mix8_3a50;
     for (int i = 0; i < AFRO_NATIVE_N; i++) if (!k_fns[i]) want &= ~(1u << i);
     s_wanted = want;
+    const char* cap = getenv("AFRO_SPU_NATIVE_CHECK_CAP");
+    if (cap && *cap) s_check_cap = (unsigned)strtoul(cap, NULL, 10);
     __atomic_store_n(&s_mode, mode, __ATOMIC_RELEASE);
     fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, powf4 %s, mix8 %s, reverb %s)\n",
             mode == 0 ? "off" : mode == 1 ? "on" : "check",
@@ -102,6 +107,8 @@ static _Thread_local int t_in_check;
 static unsigned long long s_n[AFRO_NATIVE_N], s_diff[AFRO_NATIVE_N], s_gave[AFRO_NATIVE_N];
 static int s_first_off[AFRO_NATIVE_N];
 static unsigned long long s_t0;
+static unsigned long long s_win[AFRO_NATIVE_N];
+static unsigned s_win_n[AFRO_NATIVE_N];
 
 #include <time.h>
 static unsigned long long now_ms(void)
@@ -141,6 +148,18 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
         if (!(__atomic_fetch_or(&s_told, 1u << id, __ATOMIC_RELAXED) & (1u << id)))
             fprintf(stderr, "[spu-native] check %s: not checkable on the device (DMA), stays lifted\n", k_names[id]);
         return 0;
+    }
+
+    /* At most s_check_cap checked calls per routine per second (a copy and two
+     * 256 KB compares each: powf4 alone is called ~10^5 times a second); the
+     * other calls just run lifted. AFRO_SPU_NATIVE_CHECK_CAP=0: every call. */
+    if (s_check_cap) {
+        const unsigned long long t = now_ms() / 1000ull;
+        if (__atomic_load_n(&s_win[id], __ATOMIC_RELAXED) != t) {
+            __atomic_store_n(&s_win[id], t, __ATOMIC_RELAXED);
+            __atomic_store_n(&s_win_n[id], 0u, __ATOMIC_RELAXED);
+        }
+        if (__atomic_fetch_add(&s_win_n[id], 1u, __ATOMIC_RELAXED) >= s_check_cap) return 0;
     }
 
     /* Check: the native routine on a copy, the lifted function on ctx (kept). */
