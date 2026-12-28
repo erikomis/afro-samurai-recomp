@@ -49,6 +49,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -65,26 +66,97 @@ static std::string s_root;
 static FILE* s_logf = nullptr;
 static int s_log_pipe[2] = { -1, -1 };
 
+static int64_t log_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static bool log_is_flip_spam(const std::string& line)
+{
+    return line.compare(0, 28, "[cellGcmSys] SetPrepareFlip(") == 0 ||
+           line.compare(0, 30, "[cellGcmSys] SetFlipImmediate(") == 0;
+}
+
+static bool log_is_urgent(const std::string& line)
+{
+    return line.find("ERROR") != std::string::npos ||
+           line.find("FATAL") != std::string::npos ||
+           line.find("FAULT") != std::string::npos ||
+           line.find("HALT") != std::string::npos ||
+           line.find("HANG") != std::string::npos ||
+           line.find("crash") != std::string::npos ||
+           line.compare(0, 5, "[ab] ") == 0 ||
+           line.compare(0, 7, "[heat] ") == 0 ||
+           line.compare(0, 8, "[spike] ") == 0 ||
+           line.compare(0, 10, "[RSX FPS] ") == 0 ||
+           line.compare(0, 13, "[spu-native] ") == 0;
+}
+
 static void* log_pump(void*)
 {
+    prctl(PR_SET_NAME, "afro log", 0, 0, 0);
+    setpriority(PRIO_PROCESS, 0, 10);
     char buf[4096];
     std::string line;
+    line.reserve(256);
+    unsigned flip_lines = 0;
+    int keep_all = -1;
+    bool dirty = false;
+    int64_t last_flush_ms = log_mono_ms();
+
+    auto emit_line = [&](const std::string& s) {
+        if (log_is_flip_spam(s)) {
+            if (++flip_lines > 20) {
+                if (keep_all < 0) {
+                    const char* e = getenv("AFRO_LOG_ALL");
+                    keep_all = (e && *e && strcmp(e, "0") != 0) ? 1 : 0;
+                    if (!keep_all) {
+                        static const char note[] =
+                            "[android] suppressing per-frame SetPrepareFlip/SetFlipImmediate logs (AFRO_LOG_ALL=1 to keep)\n";
+                        if (s_logf) { fwrite(note, 1, sizeof(note) - 1, s_logf); dirty = true; }
+                        __android_log_write(ANDROID_LOG_INFO, "AfroSamurai",
+                            "[android] suppressing per-frame SetPrepareFlip/SetFlipImmediate logs (AFRO_LOG_ALL=1 to keep)");
+                    }
+                }
+                if (!keep_all) return;
+            }
+        }
+        if (s_logf) {
+            fwrite(s.data(), 1, s.size(), s_logf);
+            fputc('\n', s_logf);
+            dirty = true;
+            if (log_is_urgent(s)) { fflush(s_logf); dirty = false; last_flush_ms = log_mono_ms(); }
+        }
+        __android_log_write(ANDROID_LOG_INFO, "AfroSamurai", s.c_str());
+    };
+
     for (;;) {
         const ssize_t n = read(s_log_pipe[0], buf, sizeof buf);
         if (n <= 0) {
             if (n < 0 && errno == EINTR) continue;
             break;
         }
-        if (s_logf) { fwrite(buf, 1, (size_t)n, s_logf); fflush(s_logf); }
         for (ssize_t i = 0; i < n; i++) {
             if (buf[i] == '\n') {
-                __android_log_write(ANDROID_LOG_INFO, "AfroSamurai", line.c_str());
+                emit_line(line);
                 line.clear();
             } else if (line.size() < 2000) {
                 line.push_back(buf[i]);
             }
         }
+        if (dirty && s_logf) {
+            const int64_t now_ms = log_mono_ms();
+            if (now_ms - last_flush_ms >= 500) {
+                fflush(s_logf);
+                dirty = false;
+                last_flush_ms = now_ms;
+            }
+        }
     }
+    if (!line.empty()) emit_line(line);
+    if (s_logf && dirty) fflush(s_logf);
     return nullptr;
 }
 
@@ -98,7 +170,7 @@ static void log_start(void)
     s_logf = fopen((dir + "/boot-last.log").c_str(), "w");
     if (pipe(s_log_pipe) != 0) return;
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    setvbuf(stderr, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IOLBF, 0);
     dup2(s_log_pipe[1], STDOUT_FILENO);
     dup2(s_log_pipe[1], STDERR_FILENO);
     pthread_t th;
