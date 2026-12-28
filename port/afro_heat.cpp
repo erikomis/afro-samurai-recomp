@@ -51,7 +51,7 @@
  *                           ends after 10 presents under 100 ms apart.
  *   AFRO_GAME_STATE=0       no GameManager.setGameState (API 33) for the same
  *                           load / gameplay edges.
- *   AFRO_THERMAL=0          no thermal headroom check. Once a second the
+ *   AFRO_THERMAL=0          no thermal headroom check. Every 5 s the
  *                           forecast headroom 10 s ahead (AThermal, API 31;
  *                           1.0 = severe throttling) is read; at or above
  *                           AFRO_THERMAL_EASE (0.85) the critical target is
@@ -135,8 +135,10 @@ extern "C" __attribute__((weak)) int64_t rsx_vk_gpu_frame_ns(void);
  * one links, and then none of this runs. */
 extern "C" __attribute__((visibility("hidden"))) int g_afro_ppu_hot = 1;
 extern "C" __attribute__((weak)) int afro_ppu_hot_count(void);
-/* port/afro_spu_native.c's A/B half; weak so builds without it link too. */
+/* port/afro_spu_native.c's A/B half and skinning call counter; weak so builds
+ * without it link too. */
 extern "C" __attribute__((weak)) int g_afro_spu_native_ab;
+extern "C" __attribute__((weak)) unsigned long long g_afro_skin_calls;
 
 namespace {
 
@@ -496,15 +498,15 @@ ThermalMgr* s_thm;
 /* ---------------------------------------------------------------------------
  * Thread placement and schedstat (see the top of the file).
  * -----------------------------------------------------------------------*/
-enum PlaceKind : uint8_t { PK_NONE, PK_MAIN, PK_RSX, PK_WORKER };
-const char* const kKindName[] = { "rest", "ppu main", "rsx fifo", "worker" };
+enum PlaceKind : uint8_t { PK_NONE, PK_MAIN, PK_RSX, PK_BE, PK_WORKER };
+const char* const kKindName[] = { "rest", "ppu main", "rsx fifo", "rsx record", "worker" };
 constexpr int kPlMaxCpus = 64, kPlMaxThreads = 256;
 struct PlThread { int tid; PlaceKind kind; };
 
 bool s_pl_on, s_pl_read, s_schedstat;
 int s_pl_ncpu;
 long s_pl_freq[kPlMaxCpus], s_pl_hi, s_pl_lo;
-cpu_set_t s_pl_main, s_pl_rsx, s_pl_worker, s_pl_rest, s_pl_slow, s_pl_all;
+cpu_set_t s_pl_main, s_pl_rsx, s_pl_be, s_pl_worker, s_pl_rest, s_pl_slow, s_pl_all;
 /* The in-run A/B (PS3RECOMP_AB_PERIOD, PS3RECOMP_AB_KNOB=AFRO_THREAD_PLACE):
  * in the off half every thread may run on every core, as with placement
  * off; the monitor re-applies the sets within 100 ms of a flip. */
@@ -595,7 +597,7 @@ void pl_init()
     s_pl_read = true;
     s_schedstat = env_is("AFRO_SCHEDSTAT", "1");
     const bool any = env_is("AFRO_THREAD_PLACE", "1") || getenv("AFRO_MAIN_CPUS") || getenv("AFRO_RSX_CPUS") ||
-                     getenv("AFRO_WORKER_CPUS") || getenv("AFRO_REST_CPUS");
+                     getenv("AFRO_BE_CPUS") || getenv("AFRO_WORKER_CPUS") || getenv("AFRO_REST_CPUS");
     if (!any || env_off("AFRO_THREAD_PLACE")) { fprintf(stderr, "[heat] placement: off\n"); return; }
     s_pl_ncpu = (int)sysconf(_SC_NPROCESSORS_CONF);
     if (s_pl_ncpu > kPlMaxCpus) s_pl_ncpu = kPlMaxCpus;
@@ -629,13 +631,16 @@ void pl_init()
     pl_parse("AFRO_MAIN_CPUS", &s_pl_main);
     s_pl_rsx = s_pl_rest;
     pl_parse("AFRO_RSX_CPUS", &s_pl_rsx);
+    s_pl_be = s_pl_rsx;
+    pl_parse("AFRO_BE_CPUS", &s_pl_be);
     s_pl_worker = s_pl_rest;
     pl_parse("AFRO_WORKER_CPUS", &s_pl_worker);
     s_pl_on = true;
-    char a[64], b[64], c[64], d[64], e[64];
-    fprintf(stderr, "[heat] placement: on, %d cores, prime %.0f MHz, slow %.0f MHz | main=%s rsx=%s workers=%s rest=%s audio=%s\n",
+    char a[64], b[64], be[64], c[64], d[64], e[64];
+    fprintf(stderr, "[heat] placement: on, %d cores, prime %.0f MHz, slow %.0f MHz | main=%s rsx=%s be=%s workers=%s rest=%s audio=%s\n",
             s_pl_ncpu, s_pl_hi / 1e3, s_pl_lo / 1e3, pl_str(&s_pl_main, a, sizeof a), pl_str(&s_pl_rsx, b, sizeof b),
-            pl_str(&s_pl_worker, c, sizeof c), pl_str(&s_pl_rest, d, sizeof d), pl_str(&s_pl_slow, e, sizeof e));
+            pl_str(&s_pl_be, be, sizeof be), pl_str(&s_pl_worker, c, sizeof c), pl_str(&s_pl_rest, d, sizeof d),
+            pl_str(&s_pl_slow, e, sizeof e));
 }
 
 const cpu_set_t* pl_set(PlaceKind k, const char* comm)
@@ -644,6 +649,7 @@ const cpu_set_t* pl_set(PlaceKind k, const char* comm)
     switch (k) {
     case PK_MAIN:   return &s_pl_main;
     case PK_RSX:    return &s_pl_rsx;
+    case PK_BE:     return &s_pl_be;
     case PK_WORKER: return &s_pl_worker;
     default:        return comm && (strstr(comm, "audio") || strstr(comm, "Audio")) ? &s_pl_slow : &s_pl_rest;
     }
@@ -668,8 +674,9 @@ void pl_note(PlaceKind k)
             }
             if (s_pl_n >= kPlMaxThreads) return;
             i = s_pl_n++;
-        } else if (s_pl_threads[i].kind == PK_MAIN || s_pl_threads[i].kind == PK_RSX) {
-            return;   /* the main and RSX threads also pass the worker hook */
+        } else if (s_pl_threads[i].kind == PK_MAIN || s_pl_threads[i].kind == PK_RSX ||
+                   s_pl_threads[i].kind == PK_BE) {
+            return;   /* critical threads also pass the worker hook */
         }
         s_pl_threads[i] = PlThread{ tid, k };
     }
@@ -772,6 +779,8 @@ void* monitor(void*)
     const bool load_hints = !env_off("AFRO_LOAD_HINTS");
     const bool gstate = !env_off("AFRO_GAME_STATE");
     const bool thermal = !env_off("AFRO_THERMAL");
+    const bool adpf_render = env_is("AFRO_ADPF_RENDER", "1");
+    int32_t render_tid = 0;
     const double ease_at = env_num("AFRO_THERMAL_EASE", 0.85);
     const double ease_pct = env_num("AFRO_THERMAL_EASE_PCT", 10.0);
     const char* fv = getenv("AFRO_FPS_VOTE");
@@ -836,6 +845,30 @@ void* monitor(void*)
         if (afro_ppu_hot_count) ppu_hot_refresh();   /* AFRO_PPU_HOT's A/B half */
         if (&g_afro_spu_native_ab) spu_native_refresh();
         if (++tick % 10) continue;   /* once a second from here */
+        /* Opt-in AFRO_ADPF_RENDER=1: promote Afro's PPU render thread
+         * ("ppu graphics::R") out of the power-efficient helpers session into
+         * the critical ADPF session once it appears. */
+        if (adpf_render && !render_tid) {
+            DIR* d = opendir("/proc/self/task");
+            if (d) {
+                while (dirent* e = readdir(d)) {
+                    const int tid = atoi(e->d_name);
+                    if (tid <= 0) continue;
+                    char path[64], comm[32];
+                    snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+                    if (read_small(path, comm, sizeof comm) && strncmp(comm, "ppu graphics::R", 15) == 0) {
+                        render_tid = tid;
+                        std::lock_guard<std::mutex> lk(s_mu);
+                        add(s_crit, render_tid);
+                        drop(s_help, render_tid);
+                        unpend(render_tid);
+                        fprintf(stderr, "[adpf] promoted ppu graphics::R (tid %d) to critical\n", render_tid);
+                        break;
+                    }
+                }
+                closedir(d);
+            }
+        }
         sync_threads(now);
         if (tick % 600 == 0) {
             std::lock_guard<std::mutex> lk(s_mu);
@@ -923,9 +956,10 @@ extern "C" void ps3_android_adpf_register_thread(int32_t tid)
     if (s_help_mode == HELP_EFFICIENT) pend(tid, mono_ns());
 }
 
-/* Once per presented frame (main.cpp's present_guest_frame): the frame budget
- * and the wall time since the previous present. */
-extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
+/* Once per presented frame (main.cpp's present_guest_frame): the frame budget,
+ * the wall time since the previous present, and how long rsx_backend_present()
+ * itself blocked the RSX FIFO thread. */
+extern "C" void afro_android_frame_detail(int64_t target_ns, int64_t wall_ns, int64_t present_ns)
 {
     const int64_t now = mono_ns();
     s_last_present_ns.store(now);
@@ -946,11 +980,9 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
     if (!s_mgr) return;
 
     /* The CPU time of the critical threads over the frame: the busier of
-     * the main PPU and the RSX FIFO thread (inFAMOUS 1's busiest-thread
-     * actual: the steadiest runs there, the prime core settling at 1.5-2.3
-     * GHz). The main thread alone under-reports a frame the RSX thread
-     * bounds, and the governor then lowers clocks the frame needs. */
-    int64_t cpu_ns = 0;
+     * the main PPU, RSX FIFO, and RSX recording thread (inFAMOUS 1's
+     * busiest-thread actual). Also keep each thread's own delta for the
+     * 10 s breakdown and spike attribution. */
     auto delta = [](clockid_t c, int64_t& prev) -> int64_t {
         timespec ts;
         if (clock_gettime(c, &ts) != 0) return 0;
@@ -959,16 +991,13 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
         prev = cpu;
         return d;
     };
-    if (s_main_clock_ok) cpu_ns = delta(s_main_clock, s_main_cpu_prev);
+    const int64_t main_ns = s_main_clock_ok ? delta(s_main_clock, s_main_cpu_prev) : 0;
+    const int64_t fifo_ns = s_rsx_clock_ok  ? delta(s_rsx_clock, s_rsx_cpu_prev)   : 0;
+    const int64_t rec_ns  = s_be_clock_ok   ? delta(s_be_clock, s_be_cpu_prev)     : 0;
+    int64_t cpu_ns = main_ns;
     if (!s_actual_main) {
-        if (s_rsx_clock_ok) {
-            const int64_t r = delta(s_rsx_clock, s_rsx_cpu_prev);
-            if (r > cpu_ns) cpu_ns = r;
-        }
-        if (s_be_clock_ok) {
-            const int64_t b = delta(s_be_clock, s_be_cpu_prev);
-            if (b > cpu_ns) cpu_ns = b;
-        }
+        if (fifo_ns > cpu_ns) cpu_ns = fifo_ns;
+        if (rec_ns > cpu_ns)  cpu_ns = rec_ns;
     }
     const int64_t start = s_frame_start_ns;
     s_frame_start_ns = now;
@@ -983,19 +1012,54 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
 
     if (actual < 100000) actual = 100000;
     if (actual > 250000000) actual = 250000000;
-    /* A line every 10 s with the frame's two sides as ADPF sees them: the
-     * busier critical thread's CPU time and the GPU's (VK_GPU_TIME), mean and
-     * worst, to tell which side a frame over budget is waiting on. */
+    /* Per-frame spike attribution (AFRO_SPIKE_MS, default 55 ms, 0 = off) and
+     * 10 s per-thread summary: shows which thread spiked (main, fifo, rec,
+     * gpu, present block, skinning burst, or cross-thread wait). */
+    const int64_t g = rsx_vk_gpu_frame_ns ? rsx_vk_gpu_frame_ns() : 0;
     {
-        static int64_t w_t0, w_cpu, w_cpu_max, w_gpu, w_gpu_max; static int w_n, w_gn;
-        const int64_t g = rsx_vk_gpu_frame_ns ? rsx_vk_gpu_frame_ns() : 0;
-        w_cpu += actual; if (actual > w_cpu_max) w_cpu_max = actual; w_n++;
+        static int64_t spike_ns = -1;
+        static unsigned long long prev_skin = 0;
+        if (spike_ns < 0) {
+            const double ms = env_num("AFRO_SPIKE_MS", 55.0);
+            spike_ns = ms > 0.0 ? (int64_t)(ms * 1e6) : 0;
+        }
+        const unsigned long long skin_now = &g_afro_skin_calls
+            ? __atomic_load_n(&g_afro_skin_calls, __ATOMIC_RELAXED) : 0ull;
+        const unsigned long long skin_d = skin_now - prev_skin;
+        prev_skin = skin_now;
+
+        static int64_t w_t0, w_cpu, w_cpu_max, w_gpu, w_gpu_max, w_wall, w_wall_max;
+        static int64_t w_main, w_main_max, w_fifo, w_fifo_max, w_rec, w_rec_max, w_pres_max;
+        static int w_n, w_gn, w_spikes;
+        w_cpu += actual;   if (actual > w_cpu_max)     w_cpu_max = actual;
+        w_main += main_ns; if (main_ns > w_main_max)   w_main_max = main_ns;
+        w_fifo += fifo_ns; if (fifo_ns > w_fifo_max)   w_fifo_max = fifo_ns;
+        w_rec += rec_ns;   if (rec_ns > w_rec_max)     w_rec_max = rec_ns;
+        if (present_ns > w_pres_max) w_pres_max = present_ns;
+        w_wall += wall_ns; if (wall_ns > w_wall_max)   w_wall_max = wall_ns;
+        w_n++;
         if (g > 0) { w_gpu += g; if (g > w_gpu_max) w_gpu_max = g; w_gn++; }
+        if (spike_ns > 0 && wall_ns >= spike_ns && wall_ns < 250000000LL) {
+            if (++w_spikes <= 8) {
+                fprintf(stderr, "[spike] wall %.1f ms (pres %.1f) | main %.1f fifo %.1f rec %.1f gpu %.1f ms | skin %llu\n",
+                        wall_ns / 1e6, present_ns / 1e6, main_ns / 1e6, fifo_ns / 1e6,
+                        rec_ns / 1e6, g > 0 ? g / 1e6 : 0.0, skin_d);
+            }
+        }
         if (!w_t0) w_t0 = now;
         if (now - w_t0 >= 10000000000LL) {
-            fprintf(stderr, "[heat] frame work over %d frames: cpu %.2f ms (worst %.2f), gpu %.2f ms (worst %.2f, %d measured)\n",
-                    w_n, w_cpu / 1e6 / w_n, w_cpu_max / 1e6, w_gn ? w_gpu / 1e6 / w_gn : 0.0, w_gpu_max / 1e6, w_gn);
-            w_t0 = now; w_cpu = w_cpu_max = w_gpu = w_gpu_max = 0; w_n = w_gn = 0;
+            fprintf(stderr, "[heat] frame work over %d frames: cpu %.2f ms (worst %.2f) [main %.1f/%.1f fifo %.1f/%.1f rec %.1f/%.1f pres max %.1f], gpu %.2f ms (worst %.2f, %d measured), wall %.2f ms (worst %.2f, spikes %d)\n",
+                    w_n, w_cpu / 1e6 / w_n, w_cpu_max / 1e6,
+                    w_main / 1e6 / w_n, w_main_max / 1e6,
+                    w_fifo / 1e6 / w_n, w_fifo_max / 1e6,
+                    w_rec / 1e6 / w_n, w_rec_max / 1e6,
+                    w_pres_max / 1e6,
+                    w_gn ? w_gpu / 1e6 / w_gn : 0.0, w_gpu_max / 1e6, w_gn,
+                    w_wall / 1e6 / w_n, w_wall_max / 1e6, w_spikes);
+            w_t0 = now;
+            w_cpu = w_cpu_max = w_gpu = w_gpu_max = w_wall = w_wall_max = 0;
+            w_main = w_main_max = w_fifo = w_fifo_max = w_rec = w_rec_max = w_pres_max = 0;
+            w_n = w_gn = w_spikes = 0;
         }
     }
     /* No faster than the manager wants; keep the worst frame in between. */
@@ -1011,15 +1075,19 @@ extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
         s_api.wdSetCpu(s_wd, actual);
         /* The GPU time of a frame one or two frames back (0 when unknown);
          * the total is the longer of the two sides, which run in parallel. */
-        const int64_t gpu = rsx_vk_gpu_frame_ns ? rsx_vk_gpu_frame_ns() : 0;
-        s_api.wdSetTotal(s_wd, gpu > actual ? gpu : actual);
-        s_api.wdSetGpu(s_wd, gpu > 0 ? gpu : 0);
+        s_api.wdSetTotal(s_wd, g > actual ? g : actual);
+        s_api.wdSetGpu(s_wd, g > 0 ? g : 0);
         rc = s_api.reportActualWorkDuration2(s_crit.sess, s_wd);
     } else {
         rc = s_api.reportActualWorkDuration(s_crit.sess, actual);
     }
     if (rc) { close_group(s_crit, s_wd2 ? "reportActualWorkDuration2" : "reportActualWorkDuration", rc); return; }
     s_last_report_ns = now;
+}
+
+extern "C" void afro_android_frame(int64_t target_ns, int64_t wall_ns)
+{
+    afro_android_frame_detail(target_ns, wall_ns, 0);
 }
 
 /* Going to the background and back: start the report rate limiter afresh. */
@@ -1099,11 +1167,13 @@ extern "C" void afro_android_rsx_thread(void)
 /* PS3RECOMP_ENG_BE_THREAD=1: the worker that replays the draw engine's
  * backend calls (libs/video/rsx_be_thread.h) is half of the RSX thread's
  * work, so it goes where that thread goes: the critical session, 1 us timer
- * slack (its idle naps are 20 us). Not placed: AFRO_*_CPUS keep their kinds. */
+ * slack (its idle naps are 20 us), and PK_BE placement (AFRO_BE_CPUS, defaults
+ * to AFRO_RSX_CPUS when placement is enabled). */
 extern "C" void ps3_android_rsx_backend_thread(void)
 {
     prctl(PR_SET_NAME, "rsx record", 0, 0, 0);
     prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+    pl_note(PK_BE);
     std::lock_guard<std::mutex> lk(s_mu);
     s_be_clock_ok = pthread_getcpuclockid(pthread_self(), &s_be_clock) == 0;
     const int32_t tid = (int32_t)syscall(SYS_gettid);

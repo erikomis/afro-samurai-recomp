@@ -33,19 +33,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_SKIN2 = 2, AFRO_NATIVE_SKIN3 = 3, AFRO_NATIVE_POWF4 = 4, AFRO_NATIVE_MIX8 = 5, AFRO_NATIVE_SYNTH = 6, AFRO_NATIVE_DCT64 = 7, AFRO_NATIVE_RESAMP = 8, AFRO_NATIVE_GETBITS = 9, AFRO_NATIVE_BIQUAD = 10, AFRO_NATIVE_N };
-static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "skin3", "powf4", "mix8", "synth", "dct64", "resamp", "getbits", "biquad" };
+enum { AFRO_NATIVE_SKIN = 0, AFRO_NATIVE_REVERB = 1, AFRO_NATIVE_SKIN2 = 2, AFRO_NATIVE_SKIN3 = 3, AFRO_NATIVE_POWF4 = 4, AFRO_NATIVE_MIX8 = 5, AFRO_NATIVE_SYNTH = 6, AFRO_NATIVE_DCT64 = 7, AFRO_NATIVE_RESAMP = 8, AFRO_NATIVE_GETBITS = 9, AFRO_NATIVE_BIQUAD = 10, AFRO_NATIVE_SKIN4 = 11, AFRO_NATIVE_MIX8_8 = 12, AFRO_NATIVE_N };
+static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "skin3", "powf4", "mix8", "synth", "dct64", "resamp", "getbits", "biquad", "skin4", "mix8_8" };
 /* Dead stack frame below r1 on entry that each lifted function uses for spills
  * and callee-saved backups; a native routine leaves it untouched. */
-static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u, 0x270u, 0x120u, 0u, 0u, 0x240u };
+static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u, 0x270u, 0x120u, 0u, 0u, 0x240u, 0x320u, 0u };
 /* Check mode runs the native routine on a copy of ctx, but DMA it issues goes to
  * the real main memory, before the lifted call reads it again: a routine that
  * DMAs (the reverb: delay lines in main memory) cannot be checked that way and
  * would disturb the sound. Those stay lifted in check mode; their proof is the
  * two-world Mac harness (docs/native/). */
-static const unsigned char k_device_check[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+static const unsigned char k_device_check[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 /* Return value in r3: 0 = void (r3 dead), 1 = full 16-byte r3, 2 = scalar word 0 (r3._u32[0]). */
-static const unsigned char k_has_ret[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1 };   /* getbits: all four r3 lanes, as the lifted code leaves them */
+static const unsigned char k_has_ret[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0 };   /* getbits: all four r3 lanes, as the lifted code leaves them */
 
 /* The routines: 1 done, 0 nothing written, -1 absent stub (falls back to
  * lifted and clears its bit so check mode never copies ctx for it). Weak
@@ -62,11 +62,15 @@ __attribute__((weak)) int afro_native_dct64_0001(spu_context* ctx)  { (void)ctx;
 __attribute__((weak)) int afro_native_resamp_0001(spu_context* ctx) { (void)ctx; return -1; }
 __attribute__((weak)) int afro_native_getbits_0001(spu_context* ctx){ (void)ctx; return -1; }
 __attribute__((weak)) int afro_native_biquad_0011(spu_context* ctx) { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_skin4_8b2b(spu_context* ctx)  { (void)ctx; return -1; }
+__attribute__((weak)) int afro_native_mix8_38e0(spu_context* ctx)   { (void)ctx; return -1; }
 typedef int (*afro_native_fn)(spu_context*);
 static afro_native_fn k_fns[AFRO_NATIVE_N];
 
-/* port/afro_heat.cpp's A/B half (1 outside an A/B run). Read without a clock. */
+/* port/afro_heat.cpp's A/B half (1 outside an A/B run) and per-frame skinning
+ * call counter (for [spike] attribution). Read/updated without locks. */
 __attribute__((visibility("hidden"))) int g_afro_spu_native_ab = 1;
+__attribute__((visibility("hidden"))) unsigned long long g_afro_skin_calls = 0;
 
 static int s_mode = -1;          /* 0 off, 1 on, 2 check */
 static unsigned s_check_cap = 1000u;   /* checked calls per routine per second (0: all) */
@@ -102,18 +106,22 @@ static void native_init(void)
     k_fns[AFRO_NATIVE_RESAMP] = afro_native_resamp_0001;
     k_fns[AFRO_NATIVE_GETBITS] = afro_native_getbits_0001;
     k_fns[AFRO_NATIVE_BIQUAD] = afro_native_biquad_0011;
+    k_fns[AFRO_NATIVE_SKIN4] = afro_native_skin4_8b2b;
+    k_fns[AFRO_NATIVE_MIX8_8] = afro_native_mix8_38e0;
     for (int i = 0; i < AFRO_NATIVE_N; i++) if (!k_fns[i]) want &= ~(1u << i);
     s_wanted = want;
     const char* cap = getenv("AFRO_SPU_NATIVE_CHECK_CAP");
     if (cap && *cap) s_check_cap = (unsigned)strtoul(cap, NULL, 10);
     __atomic_store_n(&s_mode, mode, __ATOMIC_RELEASE);
-    fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, powf4 %s, mix8 %s, synth %s, dct64 %s, resamp %s, getbits %s, biquad %s, reverb %s)\n",
+    fprintf(stderr, "[spu-native] %s (skin %s, skin2 %s, skin3 %s, skin4 %s, powf4 %s, mix8 %s, mix8_8 %s, synth %s, dct64 %s, resamp %s, getbits %s, biquad %s, reverb %s)\n",
             mode == 0 ? "off" : mode == 1 ? "on" : "check",
             (want & (1u << AFRO_NATIVE_SKIN)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_SKIN2)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_SKIN3)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_SKIN4)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_POWF4)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_MIX8)) ? "yes" : "no",
+            (want & (1u << AFRO_NATIVE_MIX8_8)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_SYNTH)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_DCT64)) ? "yes" : "no",
             (want & (1u << AFRO_NATIVE_RESAMP)) ? "yes" : "no",
@@ -151,6 +159,9 @@ static void check_report(void)
 
 int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
 {
+    if (id == AFRO_NATIVE_SKIN || id == AFRO_NATIVE_SKIN2 ||
+        id == AFRO_NATIVE_SKIN3 || id == AFRO_NATIVE_SKIN4)
+        __atomic_fetch_add(&g_afro_skin_calls, 1ull, __ATOMIC_RELAXED);
     int mode = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
     if (__builtin_expect(mode < 0, 0)) { native_init(); mode = s_mode; }
     if (mode == 0 || (unsigned)id >= AFRO_NATIVE_N || !(s_wanted & (1u << id))) return 0;

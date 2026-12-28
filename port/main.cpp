@@ -250,7 +250,7 @@ static void pace_note(unsigned long long t0, unsigned long long t1)
 }
 
 #ifdef __ANDROID__
-extern "C" void afro_android_frame(int64_t target_ns, int64_t actual_ns);   /* afro_android.cpp */
+extern "C" void afro_android_frame_detail(int64_t target_ns, int64_t wall_ns, int64_t present_ns);
 extern "C" void afro_android_main_thread(void);                              /* afro_android.cpp */
 extern "C" void afro_android_rsx_thread(void);                               /* afro_android.cpp */
 #endif
@@ -275,7 +275,8 @@ static void present_guest_frame(void)
             const char* e = getenv("AFRO_ADPF_TARGET_MS");
             target_ns = (int64_t)((e && *e ? atof(e) : 33.333) * 1e6);
         }
-        if (prev && t1 - prev < 250000ull) afro_android_frame(target_ns, (int64_t)(t1 - prev) * 1000);
+        if (prev && t1 - prev < 250000ull)
+            afro_android_frame_detail(target_ns, (int64_t)(t1 - prev) * 1000, (int64_t)(t1 - t0) * 1000);
         prev = t1;
     }
 #endif
@@ -293,6 +294,21 @@ extern "C" { __attribute__((weak)) void (*g_gcm_put_doorbell)(void) = nullptr; }
 static pthread_mutex_t s_db_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  s_db_cv  = PTHREAD_COND_INITIALIZER;
 static int s_db_rung = 0;
+#if defined(__linux__) || defined(__ANDROID__)
+static clockid_t s_db_clk = CLOCK_REALTIME;
+static void frame_clock_wait_init(void)
+{
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+        if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0 &&
+            pthread_cond_init(&s_db_cv, &attr) == 0)
+            s_db_clk = CLOCK_MONOTONIC;
+        pthread_condattr_destroy(&attr);
+    }
+}
+#else
+static void frame_clock_wait_init(void) {}
+#endif
 static void put_doorbell(void)
 {
     pthread_mutex_lock(&s_db_mtx);
@@ -302,10 +318,21 @@ static void put_doorbell(void)
 }
 static void frame_clock_wait(int us)
 {
+#if defined(__linux__) || defined(__ANDROID__)
+    if (!g_gcm_put_doorbell) {
+        struct timespec rel = { (time_t)(us / 1000000), (long)(us % 1000000) * 1000L };
+        clock_nanosleep(CLOCK_MONOTONIC, 0, &rel, nullptr);
+        return;
+    }
+#endif
     pthread_mutex_lock(&s_db_mtx);
     if (!s_db_rung) {
         struct timespec ts;
+#if defined(__linux__) || defined(__ANDROID__)
+        clock_gettime(s_db_clk, &ts);
+#else
         clock_gettime(CLOCK_REALTIME, &ts);
+#endif
         ts.tv_nsec += (long)us * 1000;
         ts.tv_sec += ts.tv_nsec / 1000000000L;
         ts.tv_nsec %= 1000000000L;
@@ -369,7 +396,12 @@ static DWORD WINAPI frame_clock(LPVOID)
     { const char* e = getenv("AFRO_PRESENT_TWICE"); present_twice = e && e[0] == '1'; }
 
     for (;;) {
-        frame_clock_wait(clock_us);
+        const unsigned long long pre = mono_us();
+        const long long until_tick = (long long)(next_tick - pre);
+        if (until_tick > 0) {
+            const int wait_us = until_tick < (long long)clock_us ? (int)until_tick : clock_us;
+            frame_clock_wait(wait_us);
+        }
         const unsigned long long now = mono_us();
         if (quit_signal_take()) ps3_host_quit("SIGINT/SIGTERM");
 
@@ -400,11 +432,13 @@ static DWORD WINAPI frame_clock(LPVOID)
          * apiece paces the guest into single-figure frame rates. The real RSX writes
          * them in microseconds. */
         if (rsx_ok) {
-            if (cellGcm_take_flip_pending()) {
-                present_guest_frame();
-                if (!present_twice) { last_fc = cellGcm_flip_request_count(); last_fc_present = now; }
+            if (!fired) {
+                if (cellGcm_take_flip_pending()) {
+                    present_guest_frame();
+                    if (!present_twice) { last_fc = cellGcm_flip_request_count(); last_fc_present = now; }
+                }
+                cellGcm_rsx_process_fifo();
             }
-            cellGcm_rsx_process_fifo();
 
             /* Window events at most every 4 ms: a windowed pump is a dispatch_sync to
              * the main thread, and this loop runs far more often than that. */
@@ -791,6 +825,7 @@ int main(int argc, char** argv)
     /* Install the guest-callback hook, then start the frame clock. It no-ops
      * until the title registers its vblank and flip handlers during init. */
     g_ps3_guest_caller = harness_guest_caller;
+    frame_clock_wait_init();
     if (!getenv("GCM_PUT_DOORBELL") || getenv("GCM_PUT_DOORBELL")[0] != '0')
         g_gcm_put_doorbell = put_doorbell;
     CreateThread(NULL, 4u * 1024 * 1024, frame_clock, NULL, 0, NULL);

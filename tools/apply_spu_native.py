@@ -39,6 +39,8 @@ SITES = [
     (8, "spu_0001_at_00849D80", "spu_0001_at_00849D80_spu_func_00006CA0"),        # FMOD linear resampler
     (9, "spu_0001_at_00849D80", "spu_0001_at_00849D80_spu_func_0000DE60"),        # FMOD MP3 bitstream getbits
     (10, "fmodplug_spu_0011_at_0087A480", "fmodplug_spu_0011_at_0087A480_spu_func_00000898"),  # FMOD 4th-order biquad DSP
+    (11, "job_8B2B4776E3A079D8", "job_8B2B4776E3A079D8_spu_func_000035A0"),       # skinning 4-bone
+    (12, "spu_0001_at_00849D80", "spu_0001_at_00849D80_spu_func_000038E0"),       # FMOD mixer 8ch->8ch
 ]
 MARK = "/* afro_spu_native */"
 
