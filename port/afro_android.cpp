@@ -490,6 +490,15 @@ void afro_android_setup(int* argc, char*** argv)
     set_default("PS3RECOMP_ENG_RSMEMO", "1");
     set_default("PS3RECOMP_ENG_TEXSKIP", "1");
     set_default("PS3RECOMP_ENG_TEXKEY", "1");
+    /* Native SPU routines (port/native/, the K2XPC port's technique): exact
+     * against the lifted functions in the Mac harnesses; on the tablet the
+     * check mode (300 s) compared 93k skin, 232k powf4 and 216 mix8 calls, 0
+     * differing (the reverb DMAs, so its proof is the Mac harness). In-run A/B,
+     * 600 s: fps +0.10 (noise), FMOD thread 38.9% vs 40-43% of a core and
+     * skinning thread 27.4% vs 30-34% in the runs beside it, with the routines
+     * on only half the time. Only the verified ones are named: a routine added
+     * to port/native/ stays off until it has passed the same check. */
+    set_default("AFRO_SPU_NATIVE", "skin,reverb,powf4,mix8");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
