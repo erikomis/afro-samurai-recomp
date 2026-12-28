@@ -36,6 +36,12 @@ static const char* const k_names[AFRO_NATIVE_N] = { "skin", "reverb", "skin2", "
 /* Dead stack frame below r1 on entry that each lifted function uses for spills
  * and callee-saved backups; a native routine leaves it untouched. */
 static const uint32_t k_stack_frame[AFRO_NATIVE_N] = { 0x380u, 0x4930u, 0x4E0u, 0x270u, 0u, 0u };
+/* Check mode runs the native routine on a copy of ctx, but DMA it issues goes to
+ * the real main memory, before the lifted call reads it again: a routine that
+ * DMAs (the reverb: delay lines in main memory) cannot be checked that way and
+ * would disturb the sound. Those stay lifted in check mode; their proof is the
+ * two-world Mac harness (docs/native/). */
+static const unsigned char k_device_check[AFRO_NATIVE_N] = { 1, 0, 1, 1, 1, 1 };
 
 /* The routines: 1 done, 0 nothing written, -1 absent stub (falls back to
  * lifted and clears its bit so check mode never copies ctx for it). Weak
@@ -130,6 +136,12 @@ int afro_spu_native(int id, spu_context* ctx, void (*lifted)(spu_context*))
     /* Only mode == 2 (check) touches _Thread_local t_in_check, keeping
      * __tlsdesc_dynamic completely off the hot path in a dlopen'd libmain.so. */
     if (t_in_check) return 0;
+    if (!k_device_check[id]) {
+        static unsigned s_told;
+        if (!(__atomic_fetch_or(&s_told, 1u << id, __ATOMIC_RELAXED) & (1u << id)))
+            fprintf(stderr, "[spu-native] check %s: not checkable on the device (DMA), stays lifted\n", k_names[id]);
+        return 0;
+    }
 
     /* Check: the native routine on a copy, the lifted function on ctx (kept). */
     const uint32_t sp_entry = ctx->gpr[1]._u32[0] & (SPU_LS_SIZE - 1u);
