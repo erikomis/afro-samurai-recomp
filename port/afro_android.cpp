@@ -507,7 +507,12 @@ void afro_android_setup(int* argc, char*** argv)
      * skinning thread 27.4% vs 30-34% in the runs beside it, with the routines
      * on only half the time. Only the verified ones are named: a routine added
      * to port/native/ stays off until it has passed the same check. */
-    set_default("AFRO_SPU_NATIVE", "skin,reverb,powf4,mix8");
+    /* 2026-12-28, build 28: skin2, skin3 and the FMOD synth, dct64, resamp,
+     * getbits and biquad routines (docs/native/verification_skin23_fmod5.md)
+     * passed the same check: 218k-278k calls each (biquad 2k), 0 differing.
+     * In-run A/B of all eleven routines, 600 s: fps paired +0.53 (t 2.5), FIFO
+     * thread CPU per frame -8.0%; no Vulkan error. */
+    set_default("AFRO_SPU_NATIVE", "skin,reverb,powf4,mix8,skin2,skin3,synth,dct64,resamp,getbits,biquad");
     /* No keyboard on a tablet: SDL controllers (and the touch pad) only. */
     set_default("PAD_NO_KEYBOARD", "1");
     /* AFRO_MALLOC_DECAY=<n>: mallopt(M_DECAY_TIME, n) for scudo. With 0 a
